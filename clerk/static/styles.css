@@ -8,8 +8,6 @@
   --warning: #92400e;
   --warning-container: #fef3c7;
   --on-warning-container: #78350f;
-  --receipt-paper: #fbf9f5;
-  --on-receipt-paper: #1c1917;
 
   --light-primary: #12100e;
   --light-on-primary: #ffffff;
@@ -1277,31 +1275,15 @@ textarea:focus {
 }
 
 .receipt-paper {
-  position: relative;
-  background: var(--receipt-paper);
-  padding: 12px 12px 20px;
   display: flex;
   justify-content: center;
-}
-
-.receipt-serrated::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -7px;
-  height: 7px;
-  background:
-    linear-gradient(135deg, var(--receipt-paper) 50%, transparent 50%),
-    linear-gradient(225deg, var(--receipt-paper) 50%, transparent 50%);
-  background-size: 10px 10px;
-  background-repeat: repeat-x;
+  filter: drop-shadow(0 1px 3px rgba(28, 25, 23, 0.22));
 }
 
 .receipt-paper img {
   display: block;
   width: 100%;
-  max-width: 340px;
+  max-width: 360px;
   height: auto;
 }
 
