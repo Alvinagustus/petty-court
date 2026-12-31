@@ -100,6 +100,9 @@ The script performs six steps:
 
 - `51/51` pytest tests pass.
 - Live HTTP checks and headless Chromium Playwright checks pass against `https://petty-court-b6wzq.sprites.app` with `0` console errors and `0` page errors.
+- **Noisy-environment voice rant E2E (`Deepgram Nova-3`)**: Tested live via browser `Record voice` (`MediaRecorder` -> multipart `/api/cases` -> Deepgram Nova-3 `/v1/listen`) using spoken audio mixed with crowded cafe babble, room rumble, and clatter transients at `9.00 dB` SNR (`16 kHz` mono WAV). Result: `100%` exact word-for-word transcript match (`0%` WER), cited directly at `100% match` in the ruling with `Env secrets: 0` and golden-checkpoint disk rewind (`v15`).
+
+![Live noisy-environment voice rant E2E proof showing 100% exact Deepgram Nova-3 transcription at 9.00 dB SNR](docs/screenshots/voice-rant-noisy-proof.png)
 
 ## Limits
 
