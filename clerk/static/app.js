@@ -6,6 +6,7 @@
   const MAX_CLAIM_LEN = 1000;
   const MAX_VOICE_SECONDS = 15;
   const DOCKET_PAGE_SIZE = 5;
+  const RESPONSE_DEADLINE_MS = 30000;
   const CASE_ID_PATTERN = /^[A-Za-z0-9_-]{3,80}$/;
 
   let QUICK_EXHIBITS = {
@@ -125,6 +126,7 @@
     verdictTranscriptWrap: $('verdict-transcript-wrap'),
     verdictRantAudio: $('verdict-rant-audio'),
     verdictTranscript: $('verdict-transcript'),
+    verdictTranscriptLabel: $('verdict-transcript-label'),
     evCountStruck: $('ev-count-struck'),
     evidenceList: $('evidence-list'),
 
@@ -137,12 +139,8 @@
     btnVerifyBox: $('btn-verify-box'),
     verifyPanel: $('verify-panel'),
     verifyBadge: $('verify-badge'),
-    verifyFileId: $('verify-file-id'),
-    verifyEtag: $('verify-etag'),
-    verifyLocalSha: $('verify-local-sha'),
-    verifyBoxSha: $('verify-box-sha'),
-    verifySha1: $('verify-sha1'),
-    verifyCheckedAt: $('verify-checked-at'),
+    verifyNote: $('verify-note'),
+    verifyFiles: $('verify-files'),
 
     btnOpenAppeal: $('btn-open-appeal'),
     appealDrawer: $('appeal-drawer'),
@@ -481,6 +479,19 @@
     els.voiceStatus.hidden = false;
   }
 
+  function syncRequiredFields() {
+    els.plaintiffInput.required = !state.audioBlob;
+    els.defendantInput.required = !state.audioBlob;
+  }
+
+  function clearFilingForm() {
+    els.titleInput.value = '';
+    els.plaintiffInput.value = '';
+    els.defendantInput.value = '';
+    updateCharCounter(els.plaintiffInput, els.plaintiffCount);
+    updateCharCounter(els.defendantInput, els.defendantCount);
+  }
+
   function clearRecordedAudio() {
     if (state.audioPreviewUrl) {
       URL.revokeObjectURL(state.audioPreviewUrl);
@@ -488,6 +499,7 @@
     }
     state.audioBlob = null;
     state.audioMime = null;
+    syncRequiredFields();
     els.voicePreview.removeAttribute('src');
     els.voicePreviewWrap.hidden = true;
     els.btnClearRecord.hidden = true;
@@ -521,6 +533,16 @@
     els.voiceTimer.classList.remove('is-recording');
   }
 
+  /* Resolves once an active recording has been saved to state.audioBlob. */
+  function finishActiveRecording() {
+    const recorder = state.mediaRecorder;
+    if (!recorder || recorder.state !== 'recording') return Promise.resolve();
+    return new Promise((resolve) => {
+      recorder.addEventListener('stop', resolve, { once: true });
+      stopVoiceRecording();
+    });
+  }
+
   async function startVoiceRecording() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
       showVoiceStatus('Voice recording is not supported in this browser. Text filing still works.');
@@ -551,6 +573,7 @@
           return;
         }
         state.audioBlob = blob;
+        syncRequiredFields();
         state.audioMime = mime;
         state.audioPreviewUrl = URL.createObjectURL(blob);
         els.voicePreview.src = state.audioPreviewUrl;
@@ -776,8 +799,11 @@
     }
 
     els.verdictPlaintiff.textContent = caseObj.plaintiff_claim || '--';
-    els.verdictDefendant.textContent = caseObj.defendant_rebuttal || '--';
-    const hasTranscript = Boolean(caseObj.voice_transcript);
+    els.verdictDefendant.textContent = caseObj.defendant_rebuttal || 'No rebuttal was filed.';
+    // A spoken-only claim already shows its transcript as the plaintiff claim.
+    const spokenClaim = Boolean(caseObj.voice_transcript) && caseObj.voice_transcript === caseObj.plaintiff_claim;
+    const hasTranscript = Boolean(caseObj.voice_transcript) && !spokenClaim;
+    els.verdictTranscriptLabel.textContent = hasTranscript ? 'Voice transcript' : 'Voice recording';
     const hasVoiceAudio = caseObj.has_voice_audio === true;
     if (hasVoiceAudio && caseObj.case_id) {
       els.verdictRantAudio.src = `/api/cases/${encodeURIComponent(caseObj.case_id)}/voice-rant`;
@@ -966,6 +992,20 @@
     setStageState('error');
   }
 
+  /* The court answers as soon as it accepts a filing, so silence means the request was lost. */
+  async function postToCourt(url, options) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), RESPONSE_DEADLINE_MS);
+    try {
+      return await fetch(url, { ...options, method: 'POST', signal: controller.signal });
+    } catch (err) {
+      if (controller.signal.aborted) throw new Error('The court did not answer. Please file again.');
+      throw err;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
   /* File a new case */
   async function fileCase({ exhibitSlug = null, title = '', plaintiffClaim = '', defendantRebuttal = '', audioBlob = null }) {
     if (state.busy) return;
@@ -973,8 +1013,8 @@
 
     const cleanPlaintiff = plaintiffClaim.trim();
     const cleanDefendant = defendantRebuttal.trim();
-    if (!cleanPlaintiff || !cleanDefendant) {
-      els.formError.textContent = 'Both plaintiff claim and defendant rebuttal are required.';
+    if (!audioBlob && (!cleanPlaintiff || !cleanDefendant)) {
+      els.formError.textContent = 'Enter both sides of the dispute, or record a voice rant.';
       els.formError.hidden = false;
       return;
     }
@@ -1003,10 +1043,9 @@
         formData.append('defendant_rebuttal', cleanDefendant);
         const ext = (state.audioMime || 'audio/webm').includes('ogg') ? 'ogg' : 'webm';
         formData.append('audio', audioBlob, `voice-rant.${ext}`);
-        response = await fetch('/api/cases', { method: 'POST', body: formData });
+        response = await postToCourt('/api/cases', { body: formData });
       } else {
-        response = await fetch('/api/cases', {
-          method: 'POST',
+        response = await postToCourt('/api/cases', {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             exhibit_slug: exhibitSlug || undefined,
@@ -1040,8 +1079,11 @@
         showStageError('Connection interrupted', err?.message || 'Could not reach the courtroom server.');
       }
     } finally {
-      // A filed recording must not travel with the next case.
-      if (context.receivedComplete && audioBlob && state.audioBlob === audioBlob) clearRecordedAudio();
+      // A filed claim or recording must not travel with the next case.
+      if (context.receivedComplete) {
+        clearFilingForm();
+        if (audioBlob && state.audioBlob === audioBlob) clearRecordedAudio();
+      }
       stopElapsedTimer();
       setStepperVisible(false);
       setBusy(false);
@@ -1049,6 +1091,32 @@
   }
 
   /* Verify live Box record */
+  function renderVerifyFiles(files) {
+    els.verifyFiles.textContent = '';
+    for (const file of files) {
+      const row = document.createElement('div');
+      const name = document.createElement('dt');
+      name.textContent = file.name;
+      row.appendChild(name);
+
+      const lines = [];
+      if (file.box_file_id) lines.push(`Box file ${file.box_file_id}`);
+      if (file.status === 'MATCH') {
+        lines.push(`SHA-256 ${file.box_sha256}`);
+      } else if (file.status === 'MISMATCH') {
+        lines.push(`SHA-256 in Box ${file.box_sha256}`, `SHA-256 on record ${file.local_sha256}`);
+      } else {
+        lines.push(file.status === 'PENDING' ? 'Waiting to be saved to Box' : 'Could not be read from Box');
+      }
+      for (const line of lines) {
+        const dd = document.createElement('dd');
+        dd.textContent = line;
+        row.appendChild(dd);
+      }
+      els.verifyFiles.appendChild(row);
+    }
+  }
+
   async function verifyActiveCaseIntegrity() {
     if (!state.activeCase?.case_id) return;
     const caseId = state.activeCase.case_id;
@@ -1056,33 +1124,36 @@
     els.verifyPanel.hidden = false;
     els.verifyBadge.textContent = 'Checking...';
     els.verifyBadge.className = 'verify-result';
+    els.verifyNote.hidden = true;
+    els.verifyFiles.textContent = '';
 
     try {
       const resp = await fetch(`/api/cases/${encodeURIComponent(caseId)}/verify`);
       const data = await resp.json();
       if (!resp.ok) {
-        throw new Error(data.detail || `HTTP ${resp.status}`);
+        throw new Error(data.detail || data.message || `HTTP ${resp.status}`);
       }
+      if (state.activeCase?.case_id !== caseId) return;
 
-      const isMatch = data.verified === true;
-      els.verifyBadge.textContent = isMatch ? 'Verified match' : 'Mismatch';
-      els.verifyBadge.classList.add(isMatch ? 'is-match' : 'is-tampered');
-      els.verifyFileId.textContent = data.box_file_id || '--';
-      els.verifyEtag.textContent = data.etag || '--';
-      els.verifyLocalSha.textContent = data.local_sha256 || '--';
-      els.verifyBoxSha.textContent = data.box_sha256 || '--';
-      els.verifySha1.textContent = data.sha1 || '--';
-      els.verifyCheckedAt.textContent = formatDateShort(data.checked_at) || '--';
+      const files = data.files || [];
+      const matched = files.filter((f) => f.status === 'MATCH').length;
+      if (files.some((f) => f.status === 'MISMATCH')) {
+        els.verifyBadge.textContent = 'Mismatch';
+        els.verifyBadge.classList.add('is-tampered');
+      } else if (data.verified === true) {
+        els.verifyBadge.textContent = files.length > 1 ? `All ${files.length} files match` : 'Verified match';
+        els.verifyBadge.classList.add('is-match');
+      } else {
+        els.verifyBadge.textContent = `${matched} of ${files.length} files checked`;
+      }
+      renderVerifyFiles(files);
 
       if (data.box_sha256) flashWiretap('sha256', els.wtSha256, shortHash(data.box_sha256, 8));
     } catch (err) {
+      if (state.activeCase?.case_id !== caseId) return;
       els.verifyBadge.textContent = 'Unavailable';
-      els.verifyFileId.textContent = err?.message || 'Verification failed.';
-      els.verifyEtag.textContent = '--';
-      els.verifyLocalSha.textContent = state.activeCase.local_sha256 || '--';
-      els.verifyBoxSha.textContent = '--';
-      els.verifySha1.textContent = '--';
-      els.verifyCheckedAt.textContent = formatDateShort(new Date().toISOString());
+      els.verifyNote.textContent = err?.message || 'Verification failed.';
+      els.verifyNote.hidden = false;
     } finally {
       els.btnVerifyBox.disabled = false;
     }
@@ -1121,8 +1192,7 @@
     };
 
     try {
-      const resp = await fetch(`/api/cases/${encodeURIComponent(caseId)}/appeal`, {
-        method: 'POST',
+      const resp = await postToCourt(`/api/cases/${encodeURIComponent(caseId)}/appeal`, {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rebuttal_text: rebuttal })
       });
@@ -1402,8 +1472,9 @@
       });
     });
 
-    els.form.addEventListener('submit', (ev) => {
+    els.form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
+      await finishActiveRecording();
       fileCase({
         exhibitSlug: null,
         title: els.titleInput.value,

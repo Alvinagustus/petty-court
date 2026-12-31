@@ -147,3 +147,11 @@ def test_gate_keeps_checks_and_resets_apart():
 
     asyncio.run(asyncio.wait_for(scenario(), 5))
     assert order == ["first start", "first end", "reset start", "reset end", "late start", "late end"]
+
+
+def test_missing_defense_is_not_shown_as_testimony():
+    judge, calls = _judge([_reply(RULING)])
+    asyncio.run(judge.adjudicate("t", "He took my pen.", ""))
+    extract, rule = (json.loads(c.content)["messages"][1]["content"] for c in calls)
+    assert "DEFENDANT" not in extract and extract.endswith("</UNTRUSTED_EXHIBIT>")
+    assert json.loads(rule)["defense_filed"] is False

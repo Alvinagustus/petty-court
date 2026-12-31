@@ -72,6 +72,7 @@ class CourtDB:
                     audio_path TEXT,
                     voice_audio_path TEXT,
                     voice_audio_mime TEXT,
+                    box_files_json TEXT,
                     telemetry_json TEXT NOT NULL,
                     appeal_count INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
@@ -124,6 +125,8 @@ class CourtDB:
                 conn.execute("ALTER TABLE cases ADD COLUMN voice_audio_path TEXT")
             if "voice_audio_mime" not in existing_cols:
                 conn.execute("ALTER TABLE cases ADD COLUMN voice_audio_mime TEXT")
+            if "box_files_json" not in existing_cols:
+                conn.execute("ALTER TABLE cases ADD COLUMN box_files_json TEXT")
 
     def check_and_record_rate_limit(
         self,
@@ -171,8 +174,8 @@ class CourtDB:
                     ungrounded_demoted, injection_detected, box_folder_id, box_file_id,
                     box_etag, box_sha1, local_sha256, box_status, tts_status,
                     tts_http_status, audio_path, voice_audio_path, voice_audio_mime,
-                    telemetry_json, appeal_count, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                    box_files_json, telemetry_json, appeal_count, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     data["case_id"],
@@ -202,6 +205,7 @@ class CourtDB:
                     data.get("audio_path"),
                     data.get("voice_audio_path"),
                     data.get("voice_audio_mime"),
+                    json.dumps(data.get("box_files") or []),
                     json.dumps(data.get("telemetry", {})),
                     data.get("created_at") or _utc_now(),
                 ),
@@ -327,7 +331,8 @@ class CourtDB:
                         box_folder_id = ?,
                         box_file_id = ?,
                         box_etag = ?,
-                        box_sha1 = ?
+                        box_sha1 = ?,
+                        box_files_json = ?
                     WHERE case_id = ?
                     """,
                     (
@@ -335,6 +340,7 @@ class CourtDB:
                         result.get("box_file_id"),
                         result.get("box_etag"),
                         result.get("box_sha1"),
+                        json.dumps(result.get("files") or []),
                         case_id,
                     ),
                 )
@@ -473,6 +479,7 @@ class CourtDB:
         d["injection_detected"] = bool(d["injection_detected"])
         d["has_audio"] = bool(d.get("audio_path"))
         d["has_voice_audio"] = bool(d.get("voice_audio_path"))
+        d["box_files"] = json.loads(d.pop("box_files_json", None) or "[]")
         d["evidence"] = json.loads(d.pop("evidence_json"))
         d["telemetry"] = json.loads(d.pop("telemetry_json"))
         appeals: list[dict[str, Any]] = []

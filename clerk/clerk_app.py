@@ -266,8 +266,10 @@ def _save_voice_rant(case_id: str, audio_b64: str | None, audio_mime: str) -> tu
     return str(target), norm_mime
 
 
-def _validate_claim_text(value: Any, label: str) -> str:
+def _validate_claim_text(value: Any, label: str, *, optional: bool = False) -> str:
     text = str(value or "").strip()
+    if not text and optional:
+        return ""
     if not text:
         raise HTTPException(status_code=400, detail=f"{label} cannot be empty.")
     if len(text) > MAX_CLAIM_CHARS:
@@ -323,8 +325,10 @@ async def _parse_case_submission(request: Request) -> dict[str, Any]:
         plaintiff = plaintiff.strip() or exhibit["plaintiff_claim"]
         defendant = defendant.strip() or exhibit["defendant_rebuttal"]
 
-    plaintiff_clean = _validate_claim_text(plaintiff, "Plaintiff claim")
-    defendant_clean = _validate_claim_text(defendant, "Defendant rebuttal")
+    # A recording can stand in for the written sides.
+    has_recording = audio_b64 is not None
+    plaintiff_clean = _validate_claim_text(plaintiff, "Plaintiff claim", optional=has_recording)
+    defendant_clean = _validate_claim_text(defendant, "Defendant rebuttal", optional=has_recording)
     title_clean = (title or plaintiff_clean[:72]).strip()[:140]
 
     return {
@@ -478,14 +482,18 @@ async def file_case(request: Request) -> StreamingResponse:
                 submission["audio_mime"],
             )
 
+            # Chambers fills these in from the transcript when the filing was spoken only.
+            title = completed.get("title") or submission["title"] or "Voice filing"
+            plaintiff_claim = completed.get("plaintiff_claim") or submission["plaintiff_claim"]
+
             timings = dict(completed.get("timings") or {})
             timings["wake_ms"] = wake_ms or 0
 
             case_row = {
                 "case_id": case_id,
-                "title": submission["title"],
+                "title": title,
                 "exhibit_slug": submission["exhibit_slug"],
-                "plaintiff_claim": submission["plaintiff_claim"],
+                "plaintiff_claim": plaintiff_claim,
                 "defendant_rebuttal": submission["defendant_rebuttal"],
                 "voice_transcript": completed.get("voice_transcript"),
                 "verdict": completed["verdict"],
@@ -509,6 +517,7 @@ async def file_case(request: Request) -> StreamingResponse:
                 "audio_path": audio_path,
                 "voice_audio_path": voice_audio_path,
                 "voice_audio_mime": voice_audio_mime,
+                "box_files": completed.get("box_files", []),
                 "telemetry": {
                     **timings,
                     "golden_checkpoint_id": golden_id or completed.get("golden_checkpoint_id"),
@@ -524,8 +533,9 @@ async def file_case(request: Request) -> StreamingResponse:
             client_complete = {
                 **completed,
                 "case_id": case_id,
+                "title": title,
                 "exhibit_slug": submission["exhibit_slug"],
-                "plaintiff_claim": submission["plaintiff_claim"],
+                "plaintiff_claim": plaintiff_claim,
                 "defendant_rebuttal": submission["defendant_rebuttal"],
                 "appeal_count": 0,
                 "appeals": [],
@@ -661,6 +671,59 @@ async def appeal_case(case_id: str, request: Request) -> StreamingResponse:
     )
 
 
+VERIFY_CONCURRENCY = 4
+_verify_running: dict[str, asyncio.Task[list[dict[str, Any]]]] = {}
+
+
+def _expected_box_files(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """List every archived file with the SHA-256 recorded when it was filed, verdict first."""
+    files = [
+        {"name": f["name"], "box_file_id": f["file_id"], "local_sha256": f["sha256"]}
+        for f in record.get("box_files") or []
+    ]
+    if not files:
+        # Cases filed before per-file hashes were kept only have the verdict on record.
+        files = [{
+            "name": "verdict.json",
+            "box_file_id": record["box_file_id"],
+            "local_sha256": record["local_sha256"],
+        }]
+    files.sort(key=lambda f: f["name"] != "verdict.json")
+    for appeal in record.get("appeals") or []:
+        files.append({
+            "name": f"appeal_v{appeal['appeal_number']}.json",
+            "box_file_id": appeal.get("box_file_id"),
+            "local_sha256": appeal["local_sha256"],
+        })
+    return files
+
+
+async def _verify_case_files(record: dict[str, Any]) -> list[dict[str, Any]]:
+    slots = asyncio.Semaphore(VERIFY_CONCURRENCY)
+
+    async def check(expected: dict[str, Any]) -> dict[str, Any]:
+        if not expected["box_file_id"]:
+            return {**expected, "box_sha256": None, "status": "PENDING"}
+        try:
+            async with slots:
+                live = await bailiff.verify_box_file(str(expected["box_file_id"]))
+        except Exception as exc:
+            logger.warning("Verification failed for %s in %s: %s", expected["name"], record["case_id"], exc)
+            return {**expected, "box_sha256": None, "status": "UNAVAILABLE"}
+        box_sha256 = str(live["box_sha256"])
+        return {
+            **expected,
+            "box_sha256": box_sha256,
+            "etag": live.get("etag", ""),
+            "sha1": live.get("sha1", ""),
+            "checked_at": live.get("checked_at"),
+            "status": "MATCH" if box_sha256 == expected["local_sha256"] else "MISMATCH",
+        }
+
+    async with _get_chambers_gate().read():
+        return list(await asyncio.gather(*(check(f) for f in _expected_box_files(record))))
+
+
 @app.get("/api/cases/{case_id}/verify")
 async def verify_case(case_id: str) -> JSONResponse:
     if not SAFE_ID_RE.fullmatch(case_id):
@@ -679,28 +742,31 @@ async def verify_case(case_id: str) -> JSONResponse:
                 "message": "Case is awaiting permanent archive commit. Retry shortly.",
             },
         )
-    try:
-        async with _get_chambers_gate().read():
-            live = await bailiff.verify_box_file(str(box_file_id))
-    except Exception as exc:
-        logger.warning("Verification failed for %s: %s", case_id, exc)
+    # Visitors checking the same case at once share one set of Box reads.
+    task = _verify_running.get(case_id)
+    if task is None:
+        task = asyncio.create_task(_verify_case_files(record))
+        _verify_running[case_id] = task
+        task.add_done_callback(lambda _done: _verify_running.pop(case_id, None))
+    files = await asyncio.shield(task)
+
+    if not any(f["status"] in ("MATCH", "MISMATCH") for f in files):
         raise HTTPException(
             status_code=502,
             detail="Box could not be reached for this check. Try again in a moment.",
-        ) from exc
-
-    local_sha256 = str(record["local_sha256"])
-    box_sha256 = str(live["box_sha256"])
+        )
+    verdict = files[0]
     return JSONResponse(
         content={
             "case_id": case_id,
-            "box_file_id": live["box_file_id"],
-            "local_sha256": local_sha256,
-            "box_sha256": box_sha256,
-            "etag": live.get("etag", ""),
-            "sha1": live.get("sha1", ""),
-            "verified": local_sha256 == box_sha256,
-            "checked_at": live.get("checked_at"),
+            "box_file_id": verdict["box_file_id"],
+            "local_sha256": verdict["local_sha256"],
+            "box_sha256": verdict["box_sha256"],
+            "etag": verdict.get("etag", ""),
+            "sha1": verdict.get("sha1", ""),
+            "verified": all(f["status"] == "MATCH" for f in files),
+            "checked_at": next((f["checked_at"] for f in files if f.get("checked_at")), None),
+            "files": files,
         }
     )
 

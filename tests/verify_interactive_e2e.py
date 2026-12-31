@@ -252,7 +252,7 @@ def run() -> int:
         damages_text = page.locator("#verdict-penalty").inner_text().strip()
         inj_visible = page.locator("#injection-callout").is_visible()
         ev_items = page.locator("#evidence-list .evidence-item").count()
-        ev_verified_badge = page.locator("#ev-count-verified").inner_text().strip()
+        ev_verified_badge = "struck badge shown" if page.locator("#ev-count-struck").is_visible() else "none struck"
         print(
             f"Case={case_id} | Stamp={verdict_stamp} | Damages={damages_text!r} | "
             f"InjectionCallout={inj_visible} | EvidenceItems={ev_items} ({ev_verified_badge})"
@@ -315,17 +315,16 @@ def run() -> int:
         verify_btn = page.locator("#btn-verify-box")
         verify_btn.click()
         page.wait_for_function(
-            "() => { const b = document.getElementById('verify-badge'); return b && b.textContent && b.textContent.trim() !== 'VERIFYING...' && b.textContent.trim() !== 'CHECKING'; }",
+            "() => { const b = document.getElementById('verify-badge'); return b && b.textContent && !b.textContent.trim().startsWith('Checking'); }",
             timeout=25000,
         )
         verify_badge = page.locator("#verify-badge").inner_text().strip()
-        verify_box_sha = page.locator("#verify-box-sha").inner_text().strip()
-        verify_local_sha = page.locator("#verify-local-sha").inner_text().strip()
-        print(f"Verify panel: badge={verify_badge} local={verify_local_sha} box={verify_box_sha}")
-        if verify_badge.upper() != "MATCH" or not re.search(r"[0-9a-f]{16,}", verify_box_sha.lower()):
-            fail(f"Verify Box Integrity did not return MATCH + SHA-256 (badge={verify_badge}, box_sha={verify_box_sha})")
+        verify_files = page.locator("#verify-files").inner_text().strip()
+        print(f"Verify panel: badge={verify_badge}\n{verify_files}")
+        if verify_badge != "All 3 files match" or len(re.findall(r"[0-9a-f]{64}", verify_files)) != 3:
+            fail(f"Verify Box Integrity did not match all 3 files (badge={verify_badge})")
         else:
-            ok(f"Verify Box Integrity MATCH confirmed (sha256={verify_box_sha[:16]}...)")
+            ok("Verify Box Integrity matched all 3 files")
 
         # ------------------------------------------------------------------
         # Scenario 3: 1-Click Append-Only Appeal

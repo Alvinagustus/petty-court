@@ -179,6 +179,8 @@
               <button type="button" class="btn-outline btn-ghost" id="btn-clear-record" hidden>Clear</button>
             </div>
 
+            <p class="voice-file-note">A recording is enough on its own. Typing both sides is optional.</p>
+
             <div class="voice-preview-wrap" id="voice-preview-wrap" hidden>
               <audio id="voice-preview" controls preload="metadata"></audio>
               <span class="voice-file-note" id="voice-file-note">Audio attached</span>
@@ -306,7 +308,7 @@
                 <p id="verdict-defendant" class="filing-body">--</p>
               </div>
               <div id="verdict-transcript-wrap" class="transcript-span" hidden>
-                <span class="section-label">Voice transcript</span>
+                <span class="section-label" id="verdict-transcript-label">Voice transcript</span>
                 <audio id="verdict-rant-audio" class="rant-audio-player" controls preload="metadata" hidden></audio>
                 <p id="verdict-transcript" class="filing-body">--</p>
               </div>
@@ -337,7 +339,7 @@
                   type="button"
                   class="btn-outline"
                   id="btn-verify-box"
-                  title="Compare local SHA-256 against live Box readback"
+                  title="Download every file in this case from Box and compare its SHA-256"
                 >
                   Verify Box record
                 </button>
@@ -356,32 +358,8 @@
                   <span class="section-label">Box integrity</span>
                   <span class="verify-result" id="verify-badge">Checking</span>
                 </div>
-                <dl class="verify-grid">
-                  <div>
-                    <dt>Box file ID</dt>
-                    <dd id="verify-file-id">--</dd>
-                  </div>
-                  <div>
-                    <dt>ETag</dt>
-                    <dd id="verify-etag">--</dd>
-                  </div>
-                  <div>
-                    <dt>Local SHA-256</dt>
-                    <dd id="verify-local-sha">--</dd>
-                  </div>
-                  <div>
-                    <dt>Box SHA-256</dt>
-                    <dd id="verify-box-sha">--</dd>
-                  </div>
-                  <div>
-                    <dt>SHA-1</dt>
-                    <dd id="verify-sha1">--</dd>
-                  </div>
-                  <div>
-                    <dt>Checked</dt>
-                    <dd id="verify-checked-at">--</dd>
-                  </div>
-                </dl>
+                <p class="voice-file-note" id="verify-note" hidden></p>
+                <dl class="verify-grid" id="verify-files"></dl>
               </div>
 
               <div class="appeal-drawer" id="appeal-drawer" hidden>

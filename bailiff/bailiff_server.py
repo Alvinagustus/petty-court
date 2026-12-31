@@ -22,7 +22,7 @@ from typing import Any, AsyncIterator
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .box_client import (
     LIVE_CUTOFF_SECONDS,
@@ -51,6 +51,16 @@ SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 BOX_ID_RE = re.compile(r"^\d{1,32}$")
 CHECKPOINT_ID_RE = re.compile(r"^v\d+$")
+VOICE_FILE_EXT = {
+    "audio/webm": "webm",
+    "audio/ogg": "ogg",
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+    "audio/mp4": "mp4",
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+}
+MAX_TITLE_FROM_SPEECH = 72
 _active_jobs = 0
 
 box_client = BoxClient()
@@ -80,6 +90,12 @@ def _require_seal(x_court_seal: str | None = Header(default=None, alias="X-Court
         raise HTTPException(status_code=503, detail="Chambers seal not configured")
     if not x_court_seal or not hmac.compare_digest(x_court_seal.strip(), expected):
         raise HTTPException(status_code=403, detail="Invalid chambers seal")
+
+
+def _title_from_speech(transcript: str) -> str:
+    if len(transcript) <= MAX_TITLE_FROM_SPEECH:
+        return transcript
+    return transcript[:MAX_TITLE_FROM_SPEECH].rsplit(" ", 1)[0] + "..."
 
 
 def _build_ruling_markdown(
@@ -113,7 +129,7 @@ def _build_ruling_markdown(
         "## Original Filings",
         f"**Plaintiff**: {plaintiff_claim}",
         "",
-        f"**Defendant**: {defendant_rebuttal}",
+        f"**Defendant**: {defendant_rebuttal or 'No rebuttal was filed.'}",
     ]
     if transcript:
         lines.extend(["", f"**Voice Transcript**: {transcript}"])
@@ -142,11 +158,19 @@ def _encode_pending_files(artifacts: list[dict[str, Any]]) -> list[dict[str, str
 
 class JudgeRequest(BaseModel):
     case_id: str
-    title: str = Field(min_length=1, max_length=140)
-    plaintiff_claim: str = Field(min_length=1, max_length=1000)
-    defendant_rebuttal: str = Field(min_length=1, max_length=1000)
+    title: str = Field(default="", max_length=140)
+    plaintiff_claim: str = Field(default="", max_length=1000)
+    defendant_rebuttal: str = Field(default="", max_length=1000)
     audio_b64: str | None = Field(default=None, max_length=7_000_000)
     audio_mime: str = "audio/webm"
+
+    @model_validator(mode="after")
+    def _text_or_recording(self) -> "JudgeRequest":
+        """Written filings need a title and both sides. A recording can stand alone."""
+        written = (self.title, self.plaintiff_claim, self.defendant_rebuttal)
+        if not self.audio_b64 and not all(part.strip() for part in written):
+            raise ValueError("A filing needs both written sides or a recording")
+        return self
 
 
 class AppealRequest(BaseModel):
@@ -174,7 +198,7 @@ class VerifyRequest(BaseModel):
 
 class CommitFileItem(BaseModel):
     name: str = Field(min_length=1, max_length=128)
-    content_b64: str = Field(max_length=2_000_000)
+    content_b64: str = Field(max_length=7_000_000)
     mime: str = "application/json"
 
     @field_validator("name")
@@ -246,6 +270,10 @@ async def _judge_events(case_id: str, body: JudgeRequest) -> AsyncIterator[bytes
         yield _ndjson("wake", {"env_secret_count": env_secrets, "role": "bailiff", "boot_id": BOOT_ID})
         yield _ndjson("checkpoint", {"golden_checkpoint_id": golden_id})
 
+        title = body.title.strip()
+        plaintiff = body.plaintiff_claim.strip()
+        defendant = body.defendant_rebuttal.strip()
+        audio_bytes = b""
         transcript = ""
         stt_ms = 0
         if body.audio_b64:
@@ -272,13 +300,28 @@ async def _judge_events(case_id: str, body: JudgeRequest) -> AsyncIterator[bytes
                 "transcript": transcript,
                 "ms": stt_ms,
             })
+            if not plaintiff and not transcript:
+                heard = bool(stt_res.get("ok"))
+                yield _ndjson("error", {
+                    "stage": "stt",
+                    "message": "No speech was heard in that recording. Record again or type your claim."
+                    if heard
+                    else "The recording could not be transcribed. Try again or type your claim.",
+                })
+                return
+
+        # Without a written claim, the spoken words are the claim.
+        spoken_claim = not plaintiff
+        if spoken_claim:
+            plaintiff = transcript[:1000]
+        title = title or _title_from_speech(plaintiff)
 
         try:
             ruling, gate_result, llm_timings = await nebius_judge.adjudicate(
-                title=body.title,
-                plaintiff_claim=body.plaintiff_claim,
-                defendant_rebuttal=body.defendant_rebuttal,
-                voice_transcript=transcript,
+                title=title,
+                plaintiff_claim=plaintiff,
+                defendant_rebuttal=defendant,
+                voice_transcript="" if spoken_claim else transcript,
             )
         except Exception as exc:
             logger.warning("Adjudication failed for %s: %s", case_id, exc)
@@ -305,15 +348,16 @@ async def _judge_events(case_id: str, body: JudgeRequest) -> AsyncIterator[bytes
 
         exhibit_payload = {
             "case_id": case_id,
-            "title": body.title,
-            "plaintiff_claim": body.plaintiff_claim,
-            "defendant_rebuttal": body.defendant_rebuttal,
+            "title": title,
+            "plaintiff_claim": plaintiff,
+            "defendant_rebuttal": defendant or None,
             "voice_transcript": transcript or None,
+            "voice_recording_sha256": hashlib.sha256(audio_bytes).hexdigest() if audio_bytes else None,
             "created_at": created_at,
         }
         verdict_payload = {
             "case_id": case_id,
-            "title": body.title,
+            "title": title,
             "verdict": ruling["verdict"],
             "penalty": ruling["penalty"],
             "ruling_summary": ruling["ruling_summary"],
@@ -334,10 +378,10 @@ async def _judge_events(case_id: str, body: JudgeRequest) -> AsyncIterator[bytes
         verdict_bytes = json.dumps(verdict_payload, indent=2, sort_keys=True).encode("utf-8")
         ruling_md_bytes = _build_ruling_markdown(
             case_id,
-            body.title,
-            body.plaintiff_claim,
-            body.defendant_rebuttal,
-            transcript,
+            title,
+            plaintiff,
+            defendant,
+            "" if spoken_claim else transcript,
             ruling,
             gate_dict,
             created_at,
@@ -349,6 +393,13 @@ async def _judge_events(case_id: str, body: JudgeRequest) -> AsyncIterator[bytes
             {"name": "verdict.json", "mime": "application/json", "content_bytes": verdict_bytes},
             {"name": "ruling.md", "mime": "text/markdown", "content_bytes": ruling_md_bytes},
         ]
+        if audio_bytes:
+            voice_mime = body.audio_mime.split(";")[0].strip().lower()
+            artifacts.append({
+                "name": f"voice-rant.{VOICE_FILE_EXT.get(voice_mime, 'webm')}",
+                "mime": voice_mime if voice_mime in VOICE_FILE_EXT else "audio/webm",
+                "content_bytes": audio_bytes,
+            })
         _write_scratch_files(case_id, artifacts)
 
         t_box = time.monotonic()
@@ -403,7 +454,9 @@ async def _judge_events(case_id: str, body: JudgeRequest) -> AsyncIterator[bytes
 
         yield _ndjson("complete", {
             "case_id": case_id,
-            "title": body.title,
+            "title": title,
+            "plaintiff_claim": plaintiff,
+            "defendant_rebuttal": defendant,
             "voice_transcript": transcript or None,
             "verdict": ruling["verdict"],
             "penalty": ruling["penalty"],
@@ -422,6 +475,7 @@ async def _judge_events(case_id: str, body: JudgeRequest) -> AsyncIterator[bytes
             "box_etag": box_etag,
             "box_sha1": box_sha1,
             "local_sha256": local_sha256,
+            "box_files": uploaded_files,
             "pending_files": pending_files,
             "tts_status": tts_res["tts_status"],
             "tts_http_status": tts_res["http_status"],
