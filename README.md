@@ -17,7 +17,7 @@ Built for Fly.io Hack-mas 2026 on **Fly.io Sprites**, **Box**, and **Deepgram**.
 - Extracts claims with supporting quotes, then checks each quote against the submitted text in plain Python before the judge rules. A quote must match word for word, ignoring case and punctuation. Quotes that do not appear, are shorter than three words, or drop a nearby negation or denial ("did not eat" quoted as "eat") are marked `STRUCK: UNGROUNDED`. The judge receives only the quotes that pass. The same step flags common prompt-injection phrasing, and a flagged case cannot carry a penalty of 1,000 or more in any currency.
 - Reads the verdict aloud with **Deepgram Aura** (`aura-2-thalia-en`), falling back to browser speech synthesis if audio generation fails.
 - Renders a dot-matrix Thermal Receipt SVG for each ruling.
-- Archives every case to an append-only **Box** folder (`exhibit.json`, `verdict.json`, `ruling.md`, and the original voice recording if there is one). You can file an append-only appeal (`appeal_v2.json`), which is weighed against both original statements, and check every file in the case against Box through `/api/cases/{id}/verify`.
+- Archives every case to an append-only **Box** folder (`exhibit.json`, `verdict.json`, `ruling.md`, and the original voice recording if there is one). You can file an append-only appeal (`appeal_v2.json`), which is weighed against both original statements and becomes the ruling shown for the case, and check every file in the case against Box through `/api/cases/{id}/verify`.
 - Resets the private chambers VM to its clean golden checkpoint after each case commits, clearing temporary files and rotating its boot ID.
 
 ## How the two Sprites work
@@ -100,7 +100,7 @@ The script performs six steps:
 
 ## Verification
 
-- `123/123` pytest tests pass.
+- `125/125` pytest tests pass.
 - Live HTTP checks and headless Chromium Playwright checks pass against `https://petty-court-b6wzq.sprites.app` with `0` console errors and `0` page errors.
 - **Noisy-environment voice rant E2E (`Deepgram Nova-3`)**: Tested live via browser `Record voice` (`MediaRecorder` -> multipart `/api/cases` -> Deepgram Nova-3 `/v1/listen`) using spoken audio mixed with 4-stream overlapping cafe chatter, room rumble, and clatter transients at `8.75 dB` active SNR (`16 kHz` mono WAV). Result: `100%` exact word-for-word transcript match (`0%` WER), original noisy recording playable directly above the transcript (`GET /api/cases/PC-20261231043045-06718F/voice-rant`, `audio/webm`), live Box SHA-256 verification (`2688820831094`, `Verified match`), Deepgram Aura verdict audio, and `Env secrets: 0`.
   - Inspect live verifiable case (expand **Submitted claims and transcript** to play the original noisy cafe recording above the transcript, play the verdict audio, or click **Verify Box record**): [https://petty-court-b6wzq.sprites.app/?case=PC-20261231043045-06718F](https://petty-court-b6wzq.sprites.app/?case=PC-20261231043045-06718F)

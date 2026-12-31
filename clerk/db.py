@@ -24,6 +24,13 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _current_ruling(case: dict[str, Any], appeal: dict[str, Any] | None) -> dict[str, Any]:
+    """Return the ruling that stands: the latest appeal, or the original when there is none."""
+    source = appeal or case
+    fields = ("verdict", "penalty", "ruling_summary", "ungrounded_demoted", "box_file_id", "local_sha256", "box_status")
+    return {"appeal_number": appeal["appeal_number"] if appeal else None, **{name: source[name] for name in fields}}
+
+
 class CourtDB:
     """Thread-safe SQLite repository for PETTY COURT durable state."""
 
@@ -456,6 +463,10 @@ class CourtDB:
                 """,
                 (safe_limit,),
             ).fetchall()
+            latest_appeals = {
+                row["case_id"]: dict(row)
+                for row in conn.execute("SELECT * FROM appeals ORDER BY appeal_number ASC")
+            }
         items: list[dict[str, Any]] = []
         for row in rows:
             d = dict(row)
@@ -463,6 +474,7 @@ class CourtDB:
             d["has_audio"] = bool(d.pop("audio_path", None))
             d["has_voice_audio"] = bool(d.pop("voice_audio_path", None))
             d["telemetry"] = json.loads(d.pop("telemetry_json"))
+            d["current_ruling"] = _current_ruling(d, latest_appeals.get(d["case_id"]))
             items.append(d)
         return items
 
@@ -488,4 +500,9 @@ class CourtDB:
             ad["evidence"] = json.loads(ad.pop("evidence_json"))
             appeals.append(ad)
         d["appeals"] = appeals
+        d["current_ruling"] = _current_ruling(d, appeals[-1] if appeals else None)
+        if appeals:
+            evidence = appeals[-1]["evidence"]
+            d["current_ruling"]["evidence"] = evidence
+            d["current_ruling"]["facts_verified"] = sum(e.get("category") == "FACT" for e in evidence)
         return d

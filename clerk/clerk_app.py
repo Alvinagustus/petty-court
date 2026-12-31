@@ -604,9 +604,9 @@ async def appeal_case(case_id: str, request: Request) -> StreamingResponse:
                 "defendant_rebuttal": latest.get("defendant_rebuttal") or "",
                 # A voice-only case already uses its transcript as the claim.
                 "voice_transcript": "" if transcript[:1000] == latest["plaintiff_claim"] else transcript,
-                "prior_verdict": latest["verdict"],
-                "prior_penalty": str(latest.get("penalty") or "")[:400],
-                "prior_ruling_summary": str(latest.get("ruling_summary") or "")[:1000],
+                "prior_verdict": latest["current_ruling"]["verdict"],
+                "prior_penalty": str(latest["current_ruling"]["penalty"] or "")[:400],
+                "prior_ruling_summary": str(latest["current_ruling"]["ruling_summary"] or "")[:1000],
                 "rebuttal_text": rebuttal,
             }
 

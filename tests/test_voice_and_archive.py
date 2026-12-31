@@ -217,3 +217,50 @@ def test_appeal_sends_both_original_statements_and_the_prior_ruling_apart(court)
     assert (seen["plaintiff_claim"], seen["defendant_rebuttal"]) == (claim.strip(), defense)
     assert seen["appeal_text"] == "My sister saw it."
     assert seen["prior_ruling"] == {"verdict": "GUILTY", "penalty": "Return the ladder.", "ruling_summary": "Petty."}
+
+
+def test_latest_appeal_becomes_the_ruling_shown(court, monkeypatch):
+    client, box, judge = court
+    client.post("/api/cases", json={"title": "Drill", "plaintiff_claim": "He took my drill.", "defendant_rebuttal": "I gave it back."})
+    before = client.get("/api/docket").json()["cases"][0]
+    cid = before["case_id"]
+    assert before["current_ruling"]["appeal_number"] is None and before["current_ruling"]["verdict"] == "GUILTY"
+
+    async def overturn(**kwargs):
+        judge.seen.append(kwargs)
+        extracted = {"facts": [{"claim": "c", "verbatim_quote": "My sister saw it"}]}
+        gate = run_epistemic_gate(extracted, kwargs["plaintiff_claim"], kwargs["defendant_rebuttal"], appeal_text=kwargs["appeal_text"])
+        ruling = {"verdict": "NOT_GUILTY", "penalty": "Nothing owed.", "ruling_summary": "Overturned.", "spoken_verdict": "Go home."}
+        return ruling, gate, {"pass1_ms": 1, "pass2_ms": 1, "gate_ms": 0}
+
+    monkeypatch.setattr(judge, "adjudicate", overturn)
+    for text in ("My sister saw it.", "My sister saw it twice."):
+        assert client.post(f"/api/cases/{cid}/appeal", json={"rebuttal_text": text}).status_code == 200
+    # A second appeal is heard against the ruling it challenges.
+    assert judge.seen[-1]["prior_ruling"]["verdict"] == "NOT_GUILTY"
+
+    row = client.get("/api/docket").json()["cases"][0]
+    case = client.get(f"/api/cases/{cid}").json()
+    for record in (row, case):
+        assert record["verdict"] == "GUILTY"
+        assert record["current_ruling"]["verdict"] == "NOT_GUILTY"
+        assert record["current_ruling"]["appeal_number"] == 3
+    assert case["current_ruling"]["facts_verified"] == 1
+    assert _sha(box.files[case["current_ruling"]["box_file_id"]]) == case["current_ruling"]["local_sha256"]
+
+    receipt = client.get(f"/api/cases/{cid}/receipt.svg").text
+    assert ">NOT GUILTY<" in receipt and ">GUILTY<" not in receipt
+    assert "From the ruling on appeal 3" in receipt and "Appeal 3 SHA-256" in receipt
+    assert case["current_ruling"]["local_sha256"][:32] in receipt
+
+
+def test_archived_appeal_updates_the_ruling_shown(court):
+    client, _, _ = court
+    _file_rant(client)
+    cid = client.get("/api/docket").json()["cases"][0]["case_id"]
+    client.post(f"/api/cases/{cid}/appeal", json={"rebuttal_text": "I returned it."})
+    db = clerk_mod.db
+    with db._connect() as conn:
+        conn.execute("UPDATE appeals SET box_status = 'PENDING_BOX_COMMIT', box_file_id = NULL WHERE case_id = ?", (cid,))
+    assert db.get_case(cid)["current_ruling"]["box_status"] == "PENDING_BOX_COMMIT"
+    assert db.list_docket()[0]["current_ruling"]["box_file_id"] is None

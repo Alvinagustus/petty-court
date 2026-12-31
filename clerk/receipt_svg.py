@@ -73,6 +73,10 @@ def _torn_edge(height: int) -> str:
 
 def render_receipt_svg(case: dict[str, Any]) -> str:
     """Render a single-ink thermal receipt: the verdict is the total, the penalty is what is owed."""
+    ruling = case.get("current_ruling") or {}
+    appeal_number = ruling.get("appeal_number")
+    # The ruling that stands goes on the receipt, with the Box file that proves it.
+    case = {**case, **ruling}
     case_id = str(case.get("case_id", "UNKNOWN"))
     verdict = str(case.get("verdict", "PENDING")).replace("_", " ").upper()
     telemetry = case.get("telemetry") or {}
@@ -141,7 +145,7 @@ def render_receipt_svg(case: dict[str, Any]) -> str:
     y += 21
     lines(_wrap(str(case.get("penalty") or "None"), 34, 6), step=20, size=15, weight=700)
     y += 8
-    text("From the ruling", fill=FADED)
+    text(f"From the ruling on appeal {appeal_number}" if appeal_number else "From the ruling", fill=FADED)
     y += 19
     lines(_wrap_sentences(str(case.get("ruling_summary") or ""), 41, 7), step=17)
     y += 4
@@ -152,7 +156,7 @@ def render_receipt_svg(case: dict[str, Any]) -> str:
     row("Box file", case.get("box_file_id") or "Not assigned")
     row("Judge reset", f"{int(restore_ms) / 1000:.1f} s" if restore_ms is not None else "Not recorded")
     row("Env secrets", "Not recorded" if env_secrets is None else int(env_secrets), weight=700 if env_secrets else 400)
-    text("Verdict SHA-256", fill=FADED)
+    text(f"Appeal {appeal_number} SHA-256" if appeal_number else "Verdict SHA-256", fill=FADED)
     y += 18
     lines(textwrap.wrap(sha256, 32) or ["Not recorded"], step=17)
 

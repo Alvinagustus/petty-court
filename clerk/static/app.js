@@ -131,6 +131,8 @@
     evidenceList: $('evidence-list'),
 
     verdictAudio: $('verdict-audio'),
+    verdictAudioLabel: $('verdict-audio-label'),
+    verdictRulingLabel: $('verdict-ruling-label'),
     ttsNotice: $('tts-notice'),
     btnSpeakFallback: $('btn-speak-fallback'),
     receiptImg: $('receipt-svg-img'),
@@ -215,6 +217,11 @@
     } catch {
       return fallback;
     }
+  }
+
+  /* The ruling that stands: the latest appeal, or the original when there is none. */
+  function currentRuling(caseObj) {
+    return caseObj.current_ruling || caseObj;
   }
 
   function detectPromptInjection(caseObj) {
@@ -322,7 +329,9 @@
   /* Hero preview card */
   function setHeroAudioPlayingUI(playing) {
     state.heroPlaying = playing;
-    els.heroAudioLabel.textContent = playing ? 'Pause verdict' : 'Play verdict';
+    // Only the original verdict has a recording.
+    const isOriginal = Boolean(state.heroCase?.current_ruling?.appeal_number) && els.heroAudioPlayer.hasAttribute('src');
+    els.heroAudioLabel.textContent = playing ? 'Pause verdict' : isOriginal ? 'Play original verdict' : 'Play verdict';
   }
 
   function populateHeroProofCard(caseObj) {
@@ -330,8 +339,9 @@
     state.heroCase = caseObj;
 
     els.heroProofTitle.textContent = caseObj.title || 'Untitled dispute';
-    const tone = verdictTone(caseObj.verdict);
-    els.heroProofVerdict.textContent = formatVerdictLabel(caseObj.verdict);
+    const { verdict } = currentRuling(caseObj);
+    const tone = verdictTone(verdict);
+    els.heroProofVerdict.textContent = formatVerdictLabel(verdict);
     els.heroProofVerdict.className = 'hero-verdict-badge';
     if (tone === 'clear') els.heroProofVerdict.classList.add('is-clear');
     if (tone === 'mutual') els.heroProofVerdict.classList.add('is-mutual');
@@ -339,7 +349,6 @@
 
     const ttsStatus = caseObj.tts_status || (caseObj.audio_path ? 'DEEPGRAM_OK' : 'BROWSER_FALLBACK');
     els.btnHeroAudio.disabled = false;
-    setHeroAudioPlayingUI(false);
 
     if (ttsStatus === 'DEEPGRAM_OK') {
       const src = `/api/cases/${encodeURIComponent(caseObj.case_id)}/audio.mp3`;
@@ -351,6 +360,7 @@
       els.heroAudioPlayer.removeAttribute('src');
       els.heroAudioDuration.hidden = true;
     }
+    setHeroAudioPlayingUI(false);
   }
 
   function toggleHeroAudio() {
@@ -372,9 +382,10 @@
   }
 
   function buildSpokenText(caseObj) {
+    const ruling = currentRuling(caseObj);
     const spokenLine = (caseObj.spoken_verdict || '').trim();
-    if (spokenLine) return spokenLine;
-    return `Case ${caseObj.case_id}. Verdict: ${formatVerdictLabel(caseObj.verdict)}. Damages: ${caseObj.penalty || 'none'}. ${caseObj.ruling_summary || ''}`;
+    if (spokenLine && !ruling.appeal_number) return spokenLine;
+    return `Case ${caseObj.case_id}. Verdict: ${formatVerdictLabel(ruling.verdict)}. Damages: ${ruling.penalty || 'none'}. ${ruling.ruling_summary || ''}`;
   }
 
   /* Live trial stepper */
@@ -629,7 +640,11 @@
     els.ttsNotice.textContent = '';
     els.verdictAudio.onerror = null;
 
-    if (ttsStatus === 'DEEPGRAM_OK' && caseId) {
+    const hasRecording = ttsStatus === 'DEEPGRAM_OK' && Boolean(caseId);
+    els.verdictAudioLabel.textContent =
+      hasRecording && currentRuling(caseObj).appeal_number ? 'Original verdict audio' : 'Verdict audio';
+
+    if (hasRecording) {
       els.verdictAudio.hidden = false;
       els.verdictAudio.src = `/api/cases/${encodeURIComponent(caseId)}/audio.mp3`;
       els.verdictAudio.onerror = () => {
@@ -727,7 +742,8 @@
     }
   }
 
-  function renderAppealsHistory(appeals) {
+  function renderRulingHistory(caseObj) {
+    const appeals = caseObj.appeals;
     els.appealsList.textContent = '';
     if (!Array.isArray(appeals) || appeals.length === 0) {
       els.appealsHistory.hidden = true;
@@ -735,21 +751,22 @@
     }
 
     els.appealsHistory.hidden = false;
-    for (const appeal of appeals) {
+    for (const ruling of [caseObj, ...appeals]) {
       const li = document.createElement('li');
       const head = document.createElement('div');
       head.className = 'appeal-item-head';
 
       const strong = document.createElement('strong');
-      strong.textContent = `Appeal ${appeal.appeal_number}: ${formatVerdictLabel(appeal.verdict)}`;
+      const name = ruling === caseObj ? 'Original ruling' : `Appeal ${ruling.appeal_number}`;
+      strong.textContent = `${name}: ${formatVerdictLabel(ruling.verdict)}`;
 
       const meta = document.createElement('span');
       meta.className = 'appeal-item-meta';
-      const boxLabel = appeal.box_file_id ? `Box ${appeal.box_file_id}` : 'Pending archive';
-      meta.textContent = `${boxLabel} ${shortHash(appeal.local_sha256, 8)}`;
+      const boxLabel = ruling.box_file_id ? `Box ${ruling.box_file_id}` : 'Pending archive';
+      meta.textContent = `${boxLabel} ${shortHash(ruling.local_sha256, 8)}`;
 
       const body = document.createElement('div');
-      body.textContent = appeal.ruling_summary || appeal.rebuttal_text || '';
+      body.textContent = ruling.ruling_summary || ruling.rebuttal_text || '';
 
       head.append(strong, meta);
       li.append(head, body);
@@ -769,13 +786,14 @@
     els.verdictDate.textContent = formatDateShort(caseObj.created_at);
     els.verdictTitle.textContent = caseObj.title || 'Untitled dispute';
 
-    const tone = verdictTone(caseObj.verdict);
-    els.verdictStamp.textContent = formatVerdictLabel(caseObj.verdict);
+    const ruling = currentRuling(caseObj);
+    const tone = verdictTone(ruling.verdict);
+    els.verdictStamp.textContent = formatVerdictLabel(ruling.verdict);
     els.verdictStamp.className = 'verdict-badge';
     if (tone === 'clear') els.verdictStamp.classList.add('stamp-clear');
     if (tone === 'mutual') els.verdictStamp.classList.add('stamp-mutual');
 
-    const boxStatus = String(caseObj.box_status || 'PENDING_BOX_COMMIT').toUpperCase();
+    const boxStatus = String(ruling.box_status || 'PENDING_BOX_COMMIT').toUpperCase();
     if (boxStatus === 'COMMITTED') {
       els.verdictBoxStatus.hidden = true;
     } else if (boxStatus.includes('FAIL')) {
@@ -788,8 +806,9 @@
       els.verdictBoxStatus.hidden = false;
     }
 
-    els.verdictPenalty.textContent = caseObj.penalty || 'No damages awarded.';
-    els.verdictSummary.textContent = caseObj.ruling_summary || 'Ruling recorded.';
+    els.verdictPenalty.textContent = ruling.penalty || 'No damages awarded.';
+    els.verdictRulingLabel.textContent = ruling.appeal_number ? `Ruling on appeal ${ruling.appeal_number}` : 'Ruling';
+    els.verdictSummary.textContent = ruling.ruling_summary || 'Ruling recorded.';
 
     const hasInjection = detectPromptInjection(caseObj);
     els.injectionCallout.hidden = !hasInjection;
@@ -822,7 +841,7 @@
       els.verdictTranscript.hidden = false;
     }
 
-    const struckCount = caseObj.ungrounded_demoted ?? 0;
+    const struckCount = ruling.ungrounded_demoted ?? 0;
     if (struckCount > 0) {
       els.evCountStruck.textContent = `${struckCount} struck`;
       els.evCountStruck.hidden = false;
@@ -830,7 +849,7 @@
       els.evCountStruck.hidden = true;
     }
 
-    renderEvidenceList(caseObj.evidence || caseObj.evidence_json || []);
+    renderEvidenceList(ruling.evidence || caseObj.evidence || caseObj.evidence_json || []);
     setupVerdictAudio(caseObj);
 
     const receiptUrl = `/api/cases/${encodeURIComponent(caseObj.case_id)}/receipt.svg`;
@@ -841,7 +860,7 @@
     els.verifyPanel.hidden = true;
     els.appealDrawer.hidden = true;
     els.appealError.hidden = true;
-    renderAppealsHistory(caseObj.appeals || []);
+    renderRulingHistory(caseObj);
 
     if (!fromLiveStream) {
       setStepperVisible(false);
@@ -1284,18 +1303,19 @@
 
       const tdVerdict = document.createElement('td');
       const pill = document.createElement('span');
-      const tone = verdictTone(c.verdict);
+      const ruling = currentRuling(c);
+      const tone = verdictTone(ruling.verdict);
       pill.className = `docket-verdict-pill is-${tone}`;
-      pill.textContent = formatVerdictLabel(c.verdict);
+      pill.textContent = formatVerdictLabel(ruling.verdict);
       tdVerdict.appendChild(pill);
 
       const tdBox = document.createElement('td');
       tdBox.className = 'mono-cell';
-      tdBox.textContent = c.box_file_id || 'Pending';
+      tdBox.textContent = ruling.box_file_id || 'Pending';
 
       const tdSha = document.createElement('td');
       tdSha.className = 'mono-cell';
-      tdSha.textContent = shortHash(c.local_sha256 || c.box_sha256 || c.sha256, 8);
+      tdSha.textContent = shortHash(ruling.local_sha256, 8);
 
       const tdAppeals = document.createElement('td');
       tdAppeals.className = 'mono-cell num-col';
