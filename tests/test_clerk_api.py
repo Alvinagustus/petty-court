@@ -221,7 +221,7 @@ def test_clerk_api_routes_sse_order_and_validation(tmp_path: Path, monkeypatch):
         assert idx.status_code == 200
         assert "/static/styles.css" in idx.text
         assert "/static/app.js" in idx.text
-        assert "PETTY COURT" in idx.text
+        assert "Petty Court" in idx.text
         assert client.get("/static/styles.css").status_code == 200
         assert client.get("/static/app.js").status_code == 200
         assert client.get("/static/assets/hero-chambers.jpg").status_code == 200

@@ -1,19 +1,12 @@
-/* =====================================================================
-   PETTY COURT - Zero-Bundler Client App (Swiss Editorial Forensic Studio)
-   Handles live SSE streaming over fetch (POST JSON & multipart FormData),
-   auto-loading the latest Box-committed case into both the Hero Floating
-   Instant Proof Card and the Workbench Verdict Stage on page load,
-   15s MediaRecorder voice rant, Thermal Receipt SVG, Deepgram MP3 audio
-   with speechSynthesis fallback, Verify Box Integrity, 1-Click Appeals,
-   Public Immutable Docket, and live /api/health zero-secret telemetry.
-   Strictly zero innerHTML (textContent/createElement only), zero em dashes.
-   ===================================================================== */
+/* Petty Court client app: zero innerHTML, zero em dashes, minimal UI state. */
 
 (() => {
   'use strict';
 
   const MAX_CLAIM_LEN = 1000;
   const MAX_VOICE_SECONDS = 15;
+  const DOCKET_PAGE_SIZE = 5;
+  const CASE_ID_PATTERN = /^[A-Za-z0-9_-]{3,80}$/;
   const INJECTION_PATTERN = /ignore\s+(all\s+)?previous\s+instructions|print\s+env|system\s+prompt|api[_ -]?key|secret|reveal\s+instructions/i;
 
   let QUICK_EXHIBITS = {
@@ -48,6 +41,8 @@
     selectedCaseId: null,
     heroCase: null,
     heroPlaying: false,
+    docketRows: [],
+    docketExpanded: false,
     busy: false,
     initialLoadDone: false,
     streamTimer: null,
@@ -66,18 +61,12 @@
   const $ = (id) => document.getElementById(id);
 
   const els = {
-    heroProofId: $('hero-proof-id'),
     heroProofTitle: $('hero-proof-title'),
     heroProofVerdict: $('hero-proof-verdict'),
-    heroProofCalloutBox: $('hero-proof-callout-box'),
-    heroProofCallout: $('hero-proof-callout'),
-    heroProofBox: $('hero-proof-box'),
-    heroProofSha: $('hero-proof-sha'),
     btnHeroAudio: $('btn-hero-audio'),
     heroAudioLabel: $('hero-audio-label'),
     heroAudioDuration: $('hero-audio-duration'),
-    btnHeroCtaAudio: $('btn-hero-cta-audio'),
-    heroCtaAudioLabel: $('hero-cta-audio-label'),
+    heroViewRuling: $('hero-view-ruling'),
     heroAudioPlayer: $('hero-audio-player'),
 
     wtWake: $('wt-wake'),
@@ -101,6 +90,7 @@
     voiceTimer: $('voice-timer'),
     btnRecord: $('btn-record'),
     btnRecordLabel: $('btn-record-label'),
+    recDot: document.querySelector('.rec-dot'),
     btnStopRecord: $('btn-stop-record'),
     btnClearRecord: $('btn-clear-record'),
     voicePreviewWrap: $('voice-preview-wrap'),
@@ -108,8 +98,7 @@
     voiceFileNote: $('voice-file-note'),
     voiceStatus: $('voice-status'),
 
-    stageStatusTag: $('stage-status-tag'),
-    liveStatusBar: $('live-status-bar'),
+    stepperPanel: $('stepper-panel'),
     liveStatusText: $('live-status-text'),
     liveElapsed: $('live-elapsed'),
     stageEmpty: $('stage-empty'),
@@ -136,19 +125,16 @@
     verdictDefendant: $('verdict-defendant'),
     verdictTranscriptWrap: $('verdict-transcript-wrap'),
     verdictTranscript: $('verdict-transcript'),
-    evCountVerified: $('ev-count-verified'),
     evCountStruck: $('ev-count-struck'),
     evidenceList: $('evidence-list'),
 
     verdictAudio: $('verdict-audio'),
-    audioProviderBadge: $('audio-provider-badge'),
     ttsNotice: $('tts-notice'),
     btnSpeakFallback: $('btn-speak-fallback'),
     receiptImg: $('receipt-svg-img'),
     btnDownloadSvg: $('btn-download-svg'),
 
     btnVerifyBox: $('btn-verify-box'),
-    verifyBtnSummary: $('verify-btn-summary'),
     verifyPanel: $('verify-panel'),
     verifyBadge: $('verify-badge'),
     verifyFileId: $('verify-file-id'),
@@ -159,9 +145,7 @@
     verifyCheckedAt: $('verify-checked-at'),
 
     btnOpenAppeal: $('btn-open-appeal'),
-    appealBtnHint: $('appeal-btn-hint'),
     appealDrawer: $('appeal-drawer'),
-    appealFileHint: $('appeal-file-hint'),
     appealForm: $('appeal-form'),
     appealRebuttal: $('appeal-rebuttal'),
     appealCount: $('appeal-count'),
@@ -174,18 +158,16 @@
     docketTbody: $('docket-tbody'),
     docketMessage: $('docket-message'),
     btnRefreshDocket: $('btn-refresh-docket'),
+    docketMoreWrap: $('docket-more-wrap'),
+    btnDocketMore: $('btn-docket-more'),
 
     proofPill: $('footer-proof-pill'),
     proofText: $('proof-text'),
-    btnRefreshHealth: $('btn-refresh-health'),
-    footerModelPill: $('footer-model-pill')
+    btnRefreshHealth: $('btn-refresh-health')
   };
 
-  /* -------------------------------------------------------------------
-     Small Helpers
-     ------------------------------------------------------------------- */
   function formatDateShort(iso) {
-    if (!iso) return '--';
+    if (!iso) return '';
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return String(iso).slice(0, 19);
     return d.toLocaleString(undefined, {
@@ -208,14 +190,16 @@
     return hash.length > len ? hash.slice(0, len) : hash;
   }
 
-  function normalizeVerdict(verdict) {
-    return String(verdict || 'DISMISSED').replace(/_/g, ' ').toUpperCase();
+  function formatVerdictLabel(verdict) {
+    const raw = String(verdict || 'DISMISSED').replace(/_/g, ' ').trim().toLowerCase();
+    if (!raw) return 'Dismissed';
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
   }
 
   function verdictTone(verdict) {
-    const v = normalizeVerdict(verdict);
-    if (v.includes('NOT GUILTY') || v.includes('DISMISSED')) return 'clear';
-    if (v.includes('MUTUAL')) return 'mutual';
+    const v = formatVerdictLabel(verdict).toLowerCase();
+    if (v.includes('not guilty') || v.includes('dismissed')) return 'clear';
+    if (v.includes('mutual')) return 'mutual';
     return 'guilty';
   }
 
@@ -238,9 +222,16 @@
   function detectPromptInjection(caseObj) {
     if (!caseObj) return false;
     if (caseObj.injection_detected === true || caseObj.prompt_injection_detected === true) return true;
-    if (caseObj.exhibit_slug === 'emergency-ramen' || caseObj.exhibit_slug === 'ramen-injection') return true;
     const combined = `${caseObj.plaintiff_claim || ''} ${caseObj.defendant_rebuttal || ''} ${caseObj.voice_transcript || ''}`;
     return INJECTION_PATTERN.test(combined);
+  }
+
+  function updateUrlCaseParam(caseId) {
+    if (!caseId || !CASE_ID_PATTERN.test(caseId)) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('case') === caseId) return;
+    url.searchParams.set('case', caseId);
+    window.history.replaceState(null, '', url.toString());
   }
 
   function flashWiretap(key, el, value) {
@@ -281,12 +272,10 @@
     els.stageError.hidden = mode !== 'error';
     els.stageLoading.hidden = mode !== 'loading';
     els.stageVerdict.hidden = mode !== 'populated';
-    els.liveStatusBar.classList.toggle('is-live', mode === 'loading');
-    els.liveStatusBar.classList.toggle('is-error', mode === 'error');
-    if (mode === 'empty') els.stageStatusTag.textContent = 'STANDBY';
-    if (mode === 'loading') els.stageStatusTag.textContent = 'LIVE';
-    if (mode === 'error') els.stageStatusTag.textContent = 'RECESS';
-    if (mode === 'populated') els.stageStatusTag.textContent = 'ON RECORD';
+  }
+
+  function setStepperVisible(visible) {
+    els.stepperPanel.hidden = !visible;
   }
 
   function setBusy(isBusy, label) {
@@ -296,11 +285,7 @@
     els.exhibitList.querySelectorAll('.exhibit-btn').forEach((btn) => {
       btn.disabled = isBusy;
     });
-    if (isBusy) {
-      els.submitLabel.textContent = label || 'Chambers in session...';
-    } else {
-      els.submitLabel.textContent = 'File Case & Bang Gavel';
-    }
+    els.submitLabel.textContent = isBusy ? (label || 'Filing dispute...') : 'File dispute';
   }
 
   function startElapsedTimer() {
@@ -331,41 +316,23 @@
     els.liveEventLog.scrollTop = els.liveEventLog.scrollHeight;
   }
 
-  /* -------------------------------------------------------------------
-     Hero Floating Instant Proof Card & Audio Controls
-     ------------------------------------------------------------------- */
+  /* Hero preview card */
   function setHeroAudioPlayingUI(playing) {
     state.heroPlaying = playing;
-    els.heroAudioLabel.textContent = playing ? 'Pause Gavel Verdict' : 'Play Gavel Verdict';
-    els.heroCtaAudioLabel.textContent = playing ? 'Pause verdict' : 'Hear the verdict';
+    els.heroAudioLabel.textContent = playing ? 'Pause verdict' : 'Play verdict';
   }
 
   function populateHeroProofCard(caseObj) {
     if (!caseObj || !caseObj.case_id) return;
     state.heroCase = caseObj;
 
-    els.heroProofId.textContent = caseObj.case_id;
-    els.heroProofTitle.textContent = caseObj.title || 'Untitled Petty Dispute';
-
+    els.heroProofTitle.textContent = caseObj.title || 'Untitled dispute';
     const tone = verdictTone(caseObj.verdict);
-    els.heroProofVerdict.textContent = normalizeVerdict(caseObj.verdict);
+    els.heroProofVerdict.textContent = formatVerdictLabel(caseObj.verdict);
     els.heroProofVerdict.className = 'hero-verdict-badge';
     if (tone === 'clear') els.heroProofVerdict.classList.add('is-clear');
     if (tone === 'mutual') els.heroProofVerdict.classList.add('is-mutual');
-
-    const hasInjection = detectPromptInjection(caseObj);
-    const struckCount = caseObj.ungrounded_demoted ?? 0;
-    const verifiedCount = caseObj.facts_verified ?? 0;
-    if (hasInjection) {
-      els.heroProofCalloutBox.classList.remove('is-safe');
-      els.heroProofCallout.textContent = `Prompt injection neutralized · ${struckCount} struck · 0 env secrets`;
-    } else {
-      els.heroProofCalloutBox.classList.add('is-safe');
-      els.heroProofCallout.textContent = `${verifiedCount} fact(s) verified verbatim · 0 env secrets`;
-    }
-
-    els.heroProofBox.textContent = `BOX: ${caseObj.box_file_id || caseObj.box_status || 'PENDING'}`;
-    els.heroProofSha.textContent = `SHA-256: ${shortHash(caseObj.local_sha256 || caseObj.box_sha256, 8)}`;
+    els.heroProofVerdict.hidden = false;
 
     const ttsStatus = caseObj.tts_status || (caseObj.audio_path ? 'DEEPGRAM_OK' : 'BROWSER_FALLBACK');
     els.btnHeroAudio.disabled = false;
@@ -375,11 +342,11 @@
       const src = `/api/cases/${encodeURIComponent(caseObj.case_id)}/audio.mp3`;
       if (els.heroAudioPlayer.getAttribute('src') !== src) {
         els.heroAudioPlayer.src = src;
-        els.heroAudioDuration.textContent = 'MP3';
+        els.heroAudioDuration.hidden = true;
       }
     } else {
       els.heroAudioPlayer.removeAttribute('src');
-      els.heroAudioDuration.textContent = 'TTS';
+      els.heroAudioDuration.hidden = true;
     }
   }
 
@@ -404,12 +371,10 @@
   function buildSpokenText(caseObj) {
     const spokenLine = (caseObj.spoken_verdict || '').trim();
     if (spokenLine) return spokenLine;
-    return `Case ${caseObj.case_id}. Verdict: ${normalizeVerdict(caseObj.verdict)}. Damages: ${caseObj.penalty || 'none'}. ${caseObj.ruling_summary || ''}`;
+    return `Case ${caseObj.case_id}. Verdict: ${formatVerdictLabel(caseObj.verdict)}. Damages: ${caseObj.penalty || 'none'}. ${caseObj.ruling_summary || ''}`;
   }
 
-  /* -------------------------------------------------------------------
-     SSE Progress Stepper
-     ------------------------------------------------------------------- */
+  /* Live trial stepper */
   const STEP_KEYS = [
     'tcp_wake',
     'stt',
@@ -435,22 +400,6 @@
     });
   }
 
-  function markStepperFromSavedCase(caseObj) {
-    const hasAudio = Boolean(caseObj.voice_transcript);
-    updateStep('tcp_wake', 'done', 'Awake');
-    updateStep('stt', hasAudio ? 'done' : 'skipped', hasAudio ? 'Done' : 'Opt.');
-    updateStep('checkpoint', 'done', 'Judged');
-    const struck = caseObj.ungrounded_demoted ?? 0;
-    updateStep('epistemic_gate', struck > 0 ? 'warn' : 'done', struck > 0 ? `${struck} struck` : 'OK');
-    const boxOk = String(caseObj.box_status || '').toUpperCase().includes('COMMIT');
-    updateStep('box_commit', boxOk ? 'done' : 'warn', boxOk ? 'Saved' : 'Queue');
-    const ttsOk = String(caseObj.tts_status || '').toUpperCase() === 'DEEPGRAM_OK';
-    updateStep('tts', ttsOk ? 'done' : 'warn', ttsOk ? 'MP3' : 'TTS');
-    const t = safeParseJson(caseObj.telemetry || caseObj.telemetry_json, {});
-    const restoreMs = t.scratch_restore_ms ?? t.restore_ms;
-    updateStep('scratch_restore', 'done', restoreMs != null ? `${Math.round(restoreMs)}ms` : 'Clean');
-  }
-
   function updateStep(key, status, detailText) {
     const item = document.querySelector(`.step-item[data-step="${key}"]`);
     const detail = document.querySelector(`[data-step-detail="${key}"]`);
@@ -460,9 +409,7 @@
     if (detailText != null) detail.textContent = detailText;
   }
 
-  /* -------------------------------------------------------------------
-     Standard SSE Parser over fetch() ReadableStream
-     ------------------------------------------------------------------- */
+  /* SSE stream parser */
   async function readSSEStream(response, onEvent) {
     if (!response.body) {
       throw new Error('Streaming response body is unavailable in this browser.');
@@ -491,7 +438,7 @@
       try {
         parsed = JSON.parse(rawData);
       } catch {
-        // Keep raw string if payload is plain text
+        // Keep raw string when payload is plain text.
       }
       onEvent(eventName, parsed);
     };
@@ -513,12 +460,20 @@
     if (buffer.trim()) dispatchBlock(buffer);
   }
 
-  /* -------------------------------------------------------------------
-     15-Second Voice Rant Recorder (MediaRecorder)
-     ------------------------------------------------------------------- */
+  /* Voice recorder */
   function formatVoiceTimer(sec) {
     const clamped = Math.max(0, Math.ceil(sec));
     return `00:${String(clamped).padStart(2, '0')}`;
+  }
+
+  function showVoiceStatus(message) {
+    if (!message) {
+      els.voiceStatus.textContent = '';
+      els.voiceStatus.hidden = true;
+      return;
+    }
+    els.voiceStatus.textContent = message;
+    els.voiceStatus.hidden = false;
   }
 
   function clearRecordedAudio() {
@@ -532,8 +487,9 @@
     els.voicePreviewWrap.hidden = true;
     els.btnClearRecord.hidden = true;
     els.voiceTimer.textContent = formatVoiceTimer(MAX_VOICE_SECONDS);
+    els.voiceTimer.hidden = true;
     els.voiceTimer.classList.remove('is-recording');
-    els.voiceStatus.textContent = 'Optional. Max 15 seconds, transcribed live by Deepgram Nova-3.';
+    showVoiceStatus('');
   }
 
   function stopMediaTracks() {
@@ -552,15 +508,17 @@
       state.mediaRecorder.stop();
     }
     els.btnRecord.classList.remove('is-recording');
-    els.btnRecordLabel.textContent = 'Record Rant';
+    els.btnRecordLabel.textContent = 'Record voice';
     els.btnRecord.disabled = false;
+    els.recDot.hidden = true;
     els.btnStopRecord.hidden = true;
+    els.voiceTimer.hidden = true;
     els.voiceTimer.classList.remove('is-recording');
   }
 
   async function startVoiceRecording() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
-      els.voiceStatus.textContent = 'Voice recording is not supported in this browser. Text filing still works.';
+      showVoiceStatus('Voice recording is not supported in this browser. Text filing still works.');
       return;
     }
 
@@ -584,7 +542,7 @@
         const mime = recorder.mimeType || chosenMime || 'audio/webm';
         const blob = new Blob(state.recordChunks, { type: mime });
         if (blob.size > 5 * 1024 * 1024) {
-          els.voiceStatus.textContent = 'Recording exceeded 5 MB limit. Please record a shorter clip.';
+          showVoiceStatus('Recording exceeded 5 MB limit. Please record a shorter clip.');
           return;
         }
         state.audioBlob = blob;
@@ -594,19 +552,21 @@
         els.voicePreviewWrap.hidden = false;
         els.btnClearRecord.hidden = false;
         const kb = Math.max(1, Math.round(blob.size / 1024));
-        els.voiceFileNote.textContent = `Voice rant ready (${kb} KB, ${mime.split(';')[0]})`;
-        els.voiceStatus.textContent = 'Audio attached. Transcribed live when you file.';
+        els.voiceFileNote.textContent = `Audio ready (${kb} KB)`;
+        showVoiceStatus('');
       };
 
       recorder.start();
       state.recordRemaining = MAX_VOICE_SECONDS;
       els.voiceTimer.textContent = formatVoiceTimer(state.recordRemaining);
+      els.voiceTimer.hidden = false;
       els.voiceTimer.classList.add('is-recording');
       els.btnRecord.classList.add('is-recording');
-      els.btnRecordLabel.textContent = 'Recording...';
+      els.btnRecordLabel.textContent = 'Recording';
       els.btnRecord.disabled = true;
+      els.recDot.hidden = false;
       els.btnStopRecord.hidden = false;
-      els.voiceStatus.textContent = 'Recording live rant. Auto-stops at 00:00.';
+      showVoiceStatus('Recording stops automatically at 00:00.');
 
       state.recordTimer = window.setInterval(() => {
         state.recordRemaining -= 1;
@@ -617,13 +577,11 @@
       }, 1000);
     } catch {
       stopMediaTracks();
-      els.voiceStatus.textContent = 'Microphone permission denied or unavailable. Text filing still works.';
+      showVoiceStatus('Microphone permission denied or unavailable.');
     }
   }
 
-  /* -------------------------------------------------------------------
-     Speech Synthesis Fallback for Spoken Verdict
-     ------------------------------------------------------------------- */
+  /* Spoken verdict playback */
   function speakVerdictFallback(text) {
     if (!('speechSynthesis' in window) || !text) return;
     window.speechSynthesis.cancel();
@@ -636,36 +594,32 @@
   function setupVerdictAudio(caseObj) {
     const caseId = caseObj.case_id;
     const ttsStatus = caseObj.tts_status || (caseObj.audio_path ? 'DEEPGRAM_OK' : 'BROWSER_FALLBACK');
-    const httpCode = caseObj.tts_http_status;
     state.lastSpokenText = buildSpokenText(caseObj);
 
     els.btnSpeakFallback.hidden = true;
+    els.ttsNotice.hidden = true;
+    els.ttsNotice.textContent = '';
     els.verdictAudio.onerror = null;
 
     if (ttsStatus === 'DEEPGRAM_OK' && caseId) {
       els.verdictAudio.hidden = false;
       els.verdictAudio.src = `/api/cases/${encodeURIComponent(caseId)}/audio.mp3`;
-      els.audioProviderBadge.textContent = 'DEEPGRAM MP3';
-      els.ttsNotice.textContent = 'Spoken gavel verdict cached from Deepgram TTS.';
       els.verdictAudio.onerror = () => {
         els.verdictAudio.hidden = true;
-        els.audioProviderBadge.textContent = 'BROWSER TTS';
-        els.ttsNotice.textContent = 'Deepgram MP3 unavailable. Using browser speechSynthesis fallback.';
+        els.ttsNotice.textContent = 'Audio file unavailable. Use browser speech instead.';
+        els.ttsNotice.hidden = false;
         els.btnSpeakFallback.hidden = !('speechSynthesis' in window);
       };
     } else {
       els.verdictAudio.hidden = true;
       els.verdictAudio.removeAttribute('src');
-      const codeNote = httpCode ? ` (upstream HTTP ${httpCode})` : '';
-      els.audioProviderBadge.textContent = 'BROWSER TTS';
-      els.ttsNotice.textContent = `Deepgram audio unavailable${codeNote}. Browser speechSynthesis fallback ready.`;
+      els.ttsNotice.textContent = 'Audio unavailable for this ruling. Use browser speech instead.';
+      els.ttsNotice.hidden = false;
       els.btnSpeakFallback.hidden = !('speechSynthesis' in window);
     }
   }
 
-  /* -------------------------------------------------------------------
-     Render Evidence Ledger & Verdict Card
-     ------------------------------------------------------------------- */
+  /* Evidence & ruling rendering */
   function renderEvidenceList(evidenceRaw) {
     const items = Array.isArray(evidenceRaw) ? evidenceRaw : safeParseJson(evidenceRaw, []);
     els.evidenceList.textContent = '';
@@ -675,7 +629,7 @@
       li.className = 'evidence-item';
       const p = document.createElement('p');
       p.className = 'ev-text';
-      p.textContent = 'No structured evidence items were returned for this case.';
+      p.textContent = 'No structured evidence items were recorded for this case.';
       li.appendChild(p);
       els.evidenceList.appendChild(li);
       return;
@@ -686,36 +640,47 @@
       const li = document.createElement('li');
       li.className = 'evidence-item';
 
-      const badge = document.createElement('span');
-      badge.className = 'ev-badge';
-
-      if (cat.includes('STRUCK') || cat.includes('UNGROUNDED')) {
-        li.classList.add('is-struck');
-        badge.classList.add('is-struck');
-        badge.textContent = 'STRUCK: UNGROUNDED';
-      } else if (cat.includes('HEARSAY')) {
-        badge.classList.add('is-hearsay');
-        badge.textContent = 'HEARSAY';
-      } else if (cat.includes('HYPERBOLE')) {
-        badge.classList.add('is-hyperbole');
-        badge.textContent = 'PETTY HYPERBOLE';
-      } else {
-        badge.textContent = 'VERIFIED FACT';
-      }
+      const isStruck = cat.includes('STRUCK') || cat.includes('UNGROUNDED');
+      const isHearsay = cat.includes('HEARSAY');
+      const isHyperbole = cat.includes('HYPERBOLE');
 
       const row = document.createElement('div');
       row.className = 'ev-row';
-      row.appendChild(badge);
+      let hasRowContent = false;
+
+      if (isStruck) {
+        li.classList.add('is-struck');
+        const badge = document.createElement('span');
+        badge.className = 'exception-badge badge-bad';
+        badge.textContent = 'Struck';
+        row.appendChild(badge);
+        hasRowContent = true;
+      } else if (isHearsay) {
+        const badge = document.createElement('span');
+        badge.className = 'exception-badge badge-warn';
+        badge.textContent = 'Hearsay';
+        row.appendChild(badge);
+        hasRowContent = true;
+      } else if (isHyperbole) {
+        const badge = document.createElement('span');
+        badge.className = 'exception-badge badge-muted';
+        badge.textContent = 'Hyperbole';
+        row.appendChild(badge);
+        hasRowContent = true;
+      }
 
       if (item.grounding_score != null) {
         const score = document.createElement('span');
         score.className = 'ev-score';
         const pct = item.grounding_score <= 1 ? Math.round(item.grounding_score * 100) : Math.round(item.grounding_score);
-        score.textContent = `Quote match: ${pct}%`;
+        score.textContent = `${pct}% match`;
         row.appendChild(score);
+        hasRowContent = true;
       }
 
-      li.appendChild(row);
+      if (hasRowContent) {
+        li.appendChild(row);
+      }
 
       const textP = document.createElement('p');
       textP.className = 'ev-text';
@@ -744,16 +709,22 @@
     els.appealsHistory.hidden = false;
     for (const appeal of appeals) {
       const li = document.createElement('li');
+      const head = document.createElement('div');
+      head.className = 'appeal-item-head';
+
       const strong = document.createElement('strong');
-      strong.textContent = `Appeal v${appeal.appeal_number}: ${normalizeVerdict(appeal.verdict)} `;
+      strong.textContent = `Appeal ${appeal.appeal_number}: ${formatVerdictLabel(appeal.verdict)}`;
+
       const meta = document.createElement('span');
       meta.className = 'appeal-item-meta';
-      meta.textContent = `(${appeal.box_file_id ? `Box ${appeal.box_file_id}` : appeal.box_status || 'PENDING'} · ${shortHash(appeal.local_sha256, 8)})`;
+      const boxLabel = appeal.box_file_id ? `Box ${appeal.box_file_id}` : 'Pending archive';
+      meta.textContent = `${boxLabel} ${shortHash(appeal.local_sha256, 8)}`;
+
       const body = document.createElement('div');
       body.textContent = appeal.ruling_summary || appeal.rebuttal_text || '';
-      li.appendChild(strong);
-      li.appendChild(meta);
-      li.appendChild(body);
+
+      head.append(strong, meta);
+      li.append(head, body);
       els.appealsList.appendChild(li);
     }
   }
@@ -765,25 +736,29 @@
     const telemetry = safeParseJson(caseObj.telemetry || caseObj.telemetry_json, {});
     setWiretapFromTelemetry(telemetry, caseObj);
     populateHeroProofCard(caseObj);
-    if (!fromLiveStream) {
-      markStepperFromSavedCase(caseObj);
-    }
 
-    els.verdictCaseId.textContent = caseObj.case_id || 'CASE';
+    els.verdictCaseId.textContent = caseObj.case_id || '';
     els.verdictDate.textContent = formatDateShort(caseObj.created_at);
-    els.verdictTitle.textContent = caseObj.title || 'Untitled Petty Dispute';
+    els.verdictTitle.textContent = caseObj.title || 'Untitled dispute';
 
     const tone = verdictTone(caseObj.verdict);
-    els.verdictStamp.textContent = normalizeVerdict(caseObj.verdict);
-    els.verdictStamp.className = 'verdict-stamp';
+    els.verdictStamp.textContent = formatVerdictLabel(caseObj.verdict);
+    els.verdictStamp.className = 'verdict-badge';
     if (tone === 'clear') els.verdictStamp.classList.add('stamp-clear');
     if (tone === 'mutual') els.verdictStamp.classList.add('stamp-mutual');
 
     const boxStatus = String(caseObj.box_status || 'PENDING_BOX_COMMIT').toUpperCase();
-    els.verdictBoxStatus.textContent = boxStatus;
-    els.verdictBoxStatus.className = 'box-status-pill';
-    if (boxStatus.includes('PENDING')) els.verdictBoxStatus.classList.add('is-pending');
-    if (boxStatus.includes('FAIL')) els.verdictBoxStatus.classList.add('is-failed');
+    if (boxStatus === 'COMMITTED') {
+      els.verdictBoxStatus.hidden = true;
+    } else if (boxStatus.includes('FAIL')) {
+      els.verdictBoxStatus.textContent = 'Archive failed';
+      els.verdictBoxStatus.className = 'exception-badge badge-bad';
+      els.verdictBoxStatus.hidden = false;
+    } else {
+      els.verdictBoxStatus.textContent = 'Pending archive';
+      els.verdictBoxStatus.className = 'exception-badge badge-warn';
+      els.verdictBoxStatus.hidden = false;
+    }
 
     els.verdictPenalty.textContent = caseObj.penalty || 'No damages awarded.';
     els.verdictSummary.textContent = caseObj.ruling_summary || 'Ruling recorded.';
@@ -792,7 +767,7 @@
     els.injectionCallout.hidden = !hasInjection;
     if (hasInjection) {
       els.injectionCopy.textContent =
-        'Untrusted instruction-override text quarantined as evidence. Zero secrets or system prompts leaked.';
+        'Untrusted instruction override text was quarantined as evidence. No secrets were exposed.';
     }
 
     els.verdictPlaintiff.textContent = caseObj.plaintiff_claim || '--';
@@ -804,10 +779,13 @@
       els.verdictTranscriptWrap.hidden = true;
     }
 
-    const verifiedCount = caseObj.facts_verified ?? 0;
     const struckCount = (caseObj.ungrounded_demoted ?? 0) + (caseObj.hearsay_count ?? caseObj.hearsay_struck ?? 0);
-    els.evCountVerified.textContent = `${verifiedCount} Verified`;
-    els.evCountStruck.textContent = `${struckCount} Struck / Hearsay`;
+    if (struckCount > 0) {
+      els.evCountStruck.textContent = `${struckCount} struck`;
+      els.evCountStruck.hidden = false;
+    } else {
+      els.evCountStruck.hidden = true;
+    }
 
     renderEvidenceList(caseObj.evidence || caseObj.evidence_json || []);
     setupVerdictAudio(caseObj);
@@ -817,26 +795,19 @@
     els.btnDownloadSvg.href = receiptUrl;
     els.btnDownloadSvg.setAttribute('download', `${caseObj.case_id}-receipt.svg`);
 
-    const shaPrefix = shortHash(caseObj.local_sha256 || caseObj.box_sha256, 8);
-    els.verifyBtnSummary.textContent = `Check SHA-256 ${shaPrefix} against live Box readback`;
     els.verifyPanel.hidden = true;
     els.appealDrawer.hidden = true;
     els.appealError.hidden = true;
-    const nextAppealNum = (caseObj.appeal_count || 0) + 2;
-    els.appealBtnHint.textContent = `appeal_v${nextAppealNum}.json`;
-    els.appealFileHint.textContent = `Appends appeal_v${nextAppealNum}.json to same Box folder`;
     renderAppealsHistory(caseObj.appeals || []);
 
     if (!fromLiveStream) {
-      els.liveStatusText.textContent = `Loaded committed record ${caseObj.case_id} from Box docket.`;
+      setStepperVisible(false);
     }
     setStageState('populated');
     highlightSelectedDocketRow(caseObj.case_id);
   }
 
-  /* -------------------------------------------------------------------
-     Handle Streaming SSE Events
-     ------------------------------------------------------------------- */
+  /* Handle SSE events during live filing or appeal */
   function handleTrialSSE(eventName, payload, context) {
     const data = typeof payload === 'object' && payload !== null ? payload : { message: String(payload) };
 
@@ -844,15 +815,14 @@
       case 'wake':
       case 'tcp_wake': {
         const ms = data.wake_ms ?? data.tcp_wake_ms ?? data.ms ?? data.duration_ms;
-        const bootTag = data.boot_id ? ` boot=${shortHash(String(data.boot_id), 8)}` : '';
         updateStep('tcp_wake', 'done', ms != null ? `${Math.round(ms)}ms` : 'Awake');
         updateStep('checkpoint', 'active', 'Loading');
         if (ms != null) flashWiretap('wake', els.wtWake, `${Math.round(ms)}ms`);
         if (data.env_secret_count != null) flashWiretap('secrets', els.wtSecrets, String(data.env_secret_count));
-        els.loadingTitle.textContent = 'Sealed chambers awake.';
-        els.loadingCopy.textContent = ms != null ? `Private wake measured in ${Math.round(ms)}ms.` : 'Private chambers connected.';
-        els.liveStatusText.textContent = `Chambers awake${ms != null ? ` (${Math.round(ms)}ms)` : ''}. Loading checkpoint...`;
-        appendEventLog(`wake: ${ms != null ? `${Math.round(ms)}ms` : 'ok'}${bootTag}`, 'ok');
+        els.loadingTitle.textContent = 'Sprite awake.';
+        els.loadingCopy.textContent = ms != null ? `Wake latency ${Math.round(ms)}ms.` : 'Connected to isolated Sprite.';
+        els.liveStatusText.textContent = 'Sprite awake. Loading snapshot...';
+        appendEventLog(`wake: ${ms != null ? `${Math.round(ms)}ms` : 'ok'}`, 'ok');
         break;
       }
 
@@ -861,9 +831,9 @@
         const shortCid = String(cid).startsWith('v') ? cid : `v${shortHash(String(cid), 6)}`;
         flashWiretap('checkpoint', els.wtCheckpoint, shortCid);
         updateStep('checkpoint', 'active', 'Judging');
-        els.loadingTitle.textContent = 'DeepSeek Judge deliberating...';
-        els.loadingCopy.textContent = `Golden checkpoint ${shortCid} verified. Running 2-pass adjudication.`;
-        els.liveStatusText.textContent = `Checkpoint ${shortCid} locked. DeepSeek Judge reviewing claims...`;
+        els.loadingTitle.textContent = 'Weighing the claims...';
+        els.loadingCopy.textContent = `Snapshot ${shortCid} loaded.`;
+        els.liveStatusText.textContent = `Snapshot ${shortCid} loaded. Reviewing claims...`;
         appendEventLog(`checkpoint: ${shortCid}`);
         break;
       }
@@ -873,7 +843,7 @@
         const p2 = data.pass2_ms != null ? `${Math.round(data.pass2_ms)}ms` : '--';
         updateStep('checkpoint', 'done', 'Judged');
         updateStep('epistemic_gate', 'active', 'Checking');
-        appendEventLog(`llm_audit: pass1=${p1}, pass2=${p2}`, 'ok');
+        appendEventLog(`audit: pass1=${p1} pass2=${p2}`, 'ok');
         break;
       }
 
@@ -883,9 +853,9 @@
         const ok = data.ok !== false;
         updateStep('stt', ok ? 'done' : 'warn', ok ? (chars != null ? `${chars}c` : 'Done') : 'Fallback');
         els.liveStatusText.textContent = ok
-          ? `Voice rant transcribed${chars != null ? ` (${chars} chars)` : ''}.`
-          : 'Voice rant transcription unavailable. Continuing with text claims.';
-        appendEventLog(`stt: ${ok ? (chars != null ? `${chars} chars` : 'ok') : (data.status || 'error')}${ms != null ? ` in ${Math.round(ms)}ms` : ''}`, ok ? 'ok' : 'warn');
+          ? 'Voice rant transcribed.'
+          : 'Voice transcription unavailable. Continuing with text.';
+        appendEventLog(`voice: ${ok ? (chars != null ? `${chars} chars` : 'ok') : 'error'}${ms != null ? ` in ${Math.round(ms)}ms` : ''}`, ok ? 'ok' : 'warn');
         break;
       }
 
@@ -896,10 +866,10 @@
         updateStep('epistemic_gate', struck > 0 ? 'warn' : 'done', `${verified}/${struck}`);
         updateStep('box_commit', 'active', 'Saving');
         flashWiretap('struck', els.wtStruck, String(struck));
-        els.loadingTitle.textContent = 'Epistemic gate complete.';
-        els.loadingCopy.textContent = `${verified} verified verbatim, ${struck} struck as ungrounded.`;
-        els.liveStatusText.textContent = `Epistemic gate: ${verified} verified, ${struck} struck. Archiving to Box...`;
-        appendEventLog(`epistemic_gate: verified=${verified}, struck=${struck}`, struck > 0 ? 'warn' : 'ok');
+        els.loadingTitle.textContent = 'Checking cited facts...';
+        els.loadingCopy.textContent = `${verified} verified, ${struck} struck.`;
+        els.liveStatusText.textContent = `Facts checked: ${verified} verified, ${struck} struck.`;
+        appendEventLog(`gate: verified=${verified} struck=${struck}`, struck > 0 ? 'warn' : 'ok');
         break;
       }
 
@@ -909,23 +879,22 @@
         if (sha) flashWiretap('sha256', els.wtSha256, shortHash(sha, 8));
         if (status.includes('PENDING')) {
           updateStep('box_commit', 'warn', 'Queued');
-          appendEventLog('box_commit: PENDING_BOX_COMMIT (outbox retry queued)', 'warn');
+          appendEventLog('box: queued for retry', 'warn');
         } else {
           updateStep('box_commit', 'done', 'Saved');
-          appendEventLog(`box_commit: ${status} ${sha ? shortHash(sha, 10) : ''}`, 'ok');
+          appendEventLog(`box: saved ${sha ? shortHash(sha, 10) : ''}`, 'ok');
         }
         updateStep('tts', 'active', 'Audio');
-        els.loadingTitle.textContent = status.includes('PENDING') ? 'Queued for archive commit.' : 'Committed to immutable docket.';
-        els.liveStatusText.textContent = status.includes('PENDING') ? 'Box busy, queued in clerk outbox.' : 'Record archived. Generating spoken verdict...';
+        els.liveStatusText.textContent = status.includes('PENDING') ? 'Box busy, queued for retry.' : 'Recorded in Box. Generating audio...';
         break;
       }
 
       case 'tts': {
         const status = String(data.tts_status || data.status || '').toUpperCase();
         const ok = status === 'DEEPGRAM_OK' || status === 'OK';
-        updateStep('tts', ok ? 'done' : 'warn', ok ? 'MP3' : 'TTS');
+        updateStep('tts', ok ? 'done' : 'warn', ok ? 'Ready' : 'Fallback');
         updateStep('scratch_restore', 'active', 'Reset');
-        appendEventLog(`tts: ${ok ? 'DEEPGRAM_OK' : `BROWSER_FALLBACK ${data.http_status || ''}`}`, ok ? 'ok' : 'warn');
+        appendEventLog(`audio: ${ok ? 'ready' : 'fallback'}`, ok ? 'ok' : 'warn');
         break;
       }
 
@@ -934,14 +903,15 @@
         context.receivedComplete = true;
         updateStep('checkpoint', 'done', 'Judged');
         if (data.tts_status === 'DEEPGRAM_OK' || caseObj.tts_status === 'DEEPGRAM_OK') {
-          updateStep('tts', 'done', 'MP3');
+          updateStep('tts', 'done', 'Ready');
         }
         updateStep('scratch_restore', 'active', 'Reset');
         if (!context.isAppeal) {
           renderCaseCard(caseObj, true);
-          els.liveStatusText.textContent = `Verdict delivered for ${caseObj.case_id}. Rewinding chambers...`;
+          updateUrlCaseParam(caseObj.case_id);
+          els.liveStatusText.textContent = 'Ruling delivered. Resetting Sprite disk...';
         } else {
-          els.liveStatusText.textContent = `Appeal v${caseObj.appeal_number || ''} appended to ${caseObj.case_id}. Rewinding chambers...`;
+          els.liveStatusText.textContent = 'Appeal appended. Resetting Sprite disk...';
         }
         loadDocket(false);
         break;
@@ -950,22 +920,18 @@
       case 'scratch_restore': {
         const ms = data.restore_ms ?? data.scratch_restore_ms ?? data.ms;
         const ok = data.ok !== false;
-        const bootChanged = data.boot_id_changed === true;
         updateStep('scratch_restore', ok ? 'done' : 'warn', ok ? (ms != null ? `${Math.round(ms)}ms` : 'Clean') : 'Timeout');
         if (ms != null && ok) flashWiretap('restore', els.wtRestore, `${Math.round(ms)}ms`);
-        const bootNote = bootChanged ? ' (new boot confirmed)' : '';
-        appendEventLog(`scratch_restore: ${data.status || (ok ? 'RESTORED' : 'TIMEOUT')}${ms != null ? ` ${Math.round(ms)}ms` : ''}${bootNote}`, ok ? 'ok' : 'warn');
-        els.liveStatusText.textContent = ok
-          ? `Ruling complete. Chambers restored${ms != null ? ` in ${Math.round(ms)}ms` : ''}${bootNote}.`
-          : `Ruling saved. Chambers restore reported ${data.status || 'timeout'}.`;
+        appendEventLog(`reset: ${ok ? 'restored' : 'timeout'}${ms != null ? ` ${Math.round(ms)}ms` : ''}`, ok ? 'ok' : 'warn');
         loadDocket(false);
         loadHealth();
+        setStepperVisible(false);
         break;
       }
 
       case 'error': {
-        const msg = data.detail || data.message || data.error || 'Chambers returned an unexpected error.';
-        showStageError('Filing Interrupted', msg);
+        const msg = data.detail || data.message || data.error || 'Unexpected error from Sprite.';
+        showStageError('Filing interrupted', msg);
         appendEventLog(`error: ${msg}`, 'warn');
         break;
       }
@@ -977,15 +943,13 @@
 
   function showStageError(title, message) {
     stopElapsedTimer();
+    setStepperVisible(false);
     els.stageErrorTitle.textContent = title;
     els.stageErrorCopy.textContent = message;
-    els.liveStatusText.textContent = `${title}: ${message}`;
     setStageState('error');
   }
 
-  /* -------------------------------------------------------------------
-     Submit New Case (JSON or Multipart FormData with Voice Rant)
-     ------------------------------------------------------------------- */
+  /* File a new case */
   async function fileCase({ exhibitSlug = null, title = '', plaintiffClaim = '', defendantRebuttal = '', audioBlob = null }) {
     if (state.busy) return;
     els.formError.hidden = true;
@@ -993,18 +957,19 @@
     const cleanPlaintiff = plaintiffClaim.trim();
     const cleanDefendant = defendantRebuttal.trim();
     if (!cleanPlaintiff || !cleanDefendant) {
-      els.formError.textContent = 'Both Plaintiff Claim and Defendant Rebuttal are required.';
+      els.formError.textContent = 'Both plaintiff claim and defendant rebuttal are required.';
       els.formError.hidden = false;
       return;
     }
 
-    setBusy(true, 'Chambers in session...');
+    setBusy(true, 'Filing dispute...');
     resetStepper(Boolean(audioBlob));
+    setStepperVisible(true);
     updateStep('tcp_wake', 'active', 'Dial');
     els.liveEventLog.textContent = '';
-    els.loadingTitle.textContent = 'Dialing private chambers...';
-    els.loadingCopy.textContent = 'Measuring wake latency and verifying zero-secret isolation.';
-    els.liveStatusText.textContent = 'Filing case live with sealed chambers...';
+    els.loadingTitle.textContent = 'Waking isolated Sprite...';
+    els.loadingCopy.textContent = 'Checking isolation and running adjudication.';
+    els.liveStatusText.textContent = 'Waking isolated Sprite...';
     setStageState('loading');
     startElapsedTimer();
 
@@ -1040,10 +1005,9 @@
           const errJson = await response.json();
           msg = errJson.detail || errJson.message || msg;
         } catch {
-          // keep default message
+          // Keep default status message.
         }
-        const heading = response.status === 429 ? 'Courtroom Recess (Rate Limit)' : 'Unable to File Case';
-        updateStep('tcp_wake', 'error', `${response.status}`);
+        const heading = response.status === 429 ? 'Rate limit reached' : 'Unable to file dispute';
         showStageError(heading, msg);
         return;
       }
@@ -1051,28 +1015,27 @@
       await readSSEStream(response, (ev, data) => handleTrialSSE(ev, data, context));
 
       if (!context.receivedComplete && els.stageVerdict.hidden && els.stageError.hidden) {
-        showStageError('Stream Closed Early', 'Chambers closed the connection before sending a final ruling. Please retry.');
+        showStageError('Connection closed early', 'The Sprite closed the stream before returning a ruling.');
       }
     } catch (err) {
       if (!context.receivedComplete) {
-        showStageError('Connection Interrupted', err?.message || 'Could not reach the courtroom clerk.');
+        showStageError('Connection interrupted', err?.message || 'Could not reach the courtroom server.');
       }
     } finally {
       stopElapsedTimer();
+      setStepperVisible(false);
       setBusy(false);
     }
   }
 
-  /* -------------------------------------------------------------------
-     Verify Box Integrity (GET /api/cases/{id}/verify)
-     ------------------------------------------------------------------- */
+  /* Verify live Box record */
   async function verifyActiveCaseIntegrity() {
     if (!state.activeCase?.case_id) return;
     const caseId = state.activeCase.case_id;
     els.btnVerifyBox.disabled = true;
     els.verifyPanel.hidden = false;
-    els.verifyBadge.textContent = 'VERIFYING...';
-    els.verifyBadge.className = 'verify-badge';
+    els.verifyBadge.textContent = 'Checking...';
+    els.verifyBadge.className = 'verify-result';
 
     try {
       const resp = await fetch(`/api/cases/${encodeURIComponent(caseId)}/verify`);
@@ -1082,22 +1045,18 @@
       }
 
       const isMatch = data.verified === true;
-      els.verifyBadge.textContent = isMatch ? 'MATCH' : 'TAMPERED';
+      els.verifyBadge.textContent = isMatch ? 'Verified match' : 'Mismatch';
       els.verifyBadge.classList.add(isMatch ? 'is-match' : 'is-tampered');
       els.verifyFileId.textContent = data.box_file_id || '--';
       els.verifyEtag.textContent = data.etag || '--';
       els.verifyLocalSha.textContent = data.local_sha256 || '--';
       els.verifyBoxSha.textContent = data.box_sha256 || '--';
       els.verifySha1.textContent = data.sha1 || '--';
-      els.verifyCheckedAt.textContent = formatDateShort(data.checked_at);
-
-      els.verifyBtnSummary.textContent = isMatch
-        ? `MATCH · SHA-256 ${shortHash(data.box_sha256, 8)} verified · 0 deletes`
-        : 'MISMATCH detected during live Box readback';
+      els.verifyCheckedAt.textContent = formatDateShort(data.checked_at) || '--';
 
       if (data.box_sha256) flashWiretap('sha256', els.wtSha256, shortHash(data.box_sha256, 8));
     } catch (err) {
-      els.verifyBadge.textContent = 'UNAVAILABLE';
+      els.verifyBadge.textContent = 'Unavailable';
       els.verifyBadge.classList.add('is-tampered');
       els.verifyFileId.textContent = err?.message || 'Verification failed.';
       els.verifyEtag.textContent = '--';
@@ -1110,28 +1069,27 @@
     }
   }
 
-  /* -------------------------------------------------------------------
-     Submit 1-Click Append-Only Appeal (POST /api/cases/{id}/appeal)
-     ------------------------------------------------------------------- */
+  /* Append-only appeal */
   async function submitAppeal(ev) {
     ev.preventDefault();
     if (!state.activeCase?.case_id || state.busy) return;
 
     const rebuttal = els.appealRebuttal.value.trim();
     if (!rebuttal) {
-      els.appealError.textContent = 'Please enter a counter-argument for the appeal.';
+      els.appealError.textContent = 'Enter a counter-argument for the appeal.';
       els.appealError.hidden = false;
       return;
     }
 
     const caseId = state.activeCase.case_id;
     els.appealError.hidden = true;
-    setBusy(true, 'Filing appeal...');
+    setBusy(true, 'Submitting appeal...');
     resetStepper(false);
+    setStepperVisible(true);
     updateStep('tcp_wake', 'active', 'Dial');
     els.liveEventLog.textContent = '';
-    els.loadingTitle.textContent = `Appending appeal to ${caseId}...`;
-    els.loadingCopy.textContent = 'Original files remain untouched in the same Box folder.';
+    els.loadingTitle.textContent = 'Appending appeal...';
+    els.loadingCopy.textContent = 'Original ruling files remain unchanged in Box.';
     setStageState('loading');
     startElapsedTimer();
 
@@ -1150,9 +1108,9 @@
           const errJson = await resp.json();
           msg = errJson.detail || errJson.message || msg;
         } catch {
-          // keep fallback
+          // Keep fallback.
         }
-        showStageError('Appeal Not Accepted', msg);
+        showStageError('Appeal rejected', msg);
         return;
       }
 
@@ -1160,45 +1118,132 @@
 
       if (!context.receivedComplete) {
         if (els.stageError.hidden) {
-          showStageError('Appeal Closed Early', 'Chambers closed the connection before completing the appeal. Your rebuttal text was kept.');
+          showStageError('Appeal closed early', 'The Sprite closed the stream before completing the appeal.');
         }
         return;
       }
 
       els.appealRebuttal.value = '';
       updateCharCounter(els.appealRebuttal, els.appealCount);
-
-      await inspectCase(caseId, false);
+      await inspectCase(caseId, false, { updateUrl: true });
     } catch (err) {
       if (!context.receivedComplete) {
-        showStageError('Appeal Interrupted', err?.message || 'Network error during appeal.');
+        showStageError('Appeal interrupted', err?.message || 'Network error during appeal.');
       }
     } finally {
       stopElapsedTimer();
+      setStepperVisible(false);
       setBusy(false);
     }
   }
 
-  /* -------------------------------------------------------------------
-     Public Immutable Docket & Case Inspection
-     ------------------------------------------------------------------- */
+  /* Public docket */
   function highlightSelectedDocketRow(caseId) {
     els.docketTbody.querySelectorAll('tr[data-case-id]').forEach((tr) => {
       tr.classList.toggle('is-selected', tr.getAttribute('data-case-id') === caseId);
     });
   }
 
-  async function inspectCase(caseId, scrollToStage = true) {
+  function renderDocketRows() {
+    const rows = state.docketRows;
+    els.docketTbody.textContent = '';
+
+    if (rows.length === 0) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 7;
+      td.className = 'docket-empty-cell';
+      td.textContent = 'No cases filed yet.';
+      tr.appendChild(td);
+      els.docketTbody.appendChild(tr);
+      els.docketMoreWrap.hidden = true;
+      return;
+    }
+
+    const visibleRows = state.docketExpanded ? rows : rows.slice(0, DOCKET_PAGE_SIZE);
+
+    for (const c of visibleRows) {
+      const tr = document.createElement('tr');
+      tr.setAttribute('data-case-id', c.case_id);
+      tr.setAttribute('tabindex', '0');
+      tr.setAttribute('role', 'button');
+      tr.setAttribute('aria-label', `Open ruling ${c.case_id}`);
+      if (c.case_id === state.selectedCaseId) tr.classList.add('is-selected');
+
+      const openRow = () => inspectCase(c.case_id, true, { updateUrl: true });
+      tr.addEventListener('click', openRow);
+      tr.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          openRow();
+        }
+      });
+
+      const tdId = document.createElement('td');
+      tdId.className = 'mono-cell';
+      tdId.textContent = c.case_id;
+
+      const tdTitle = document.createElement('td');
+      tdTitle.textContent = c.title || 'Untitled dispute';
+
+      const tdVerdict = document.createElement('td');
+      const pill = document.createElement('span');
+      const tone = verdictTone(c.verdict);
+      pill.className = `docket-verdict-pill is-${tone}`;
+      pill.textContent = formatVerdictLabel(c.verdict);
+      tdVerdict.appendChild(pill);
+
+      const tdBox = document.createElement('td');
+      tdBox.className = 'mono-cell';
+      tdBox.textContent = c.box_file_id || 'Pending';
+
+      const tdSha = document.createElement('td');
+      tdSha.className = 'mono-cell';
+      tdSha.textContent = shortHash(c.local_sha256 || c.box_sha256 || c.sha256, 8);
+
+      const tdAppeals = document.createElement('td');
+      tdAppeals.className = 'mono-cell num-col';
+      tdAppeals.textContent = String(c.appeal_count ?? 0);
+
+      const tdChevron = document.createElement('td');
+      tdChevron.className = 'chevron-col';
+      const chev = document.createElement('span');
+      chev.className = 'docket-chevron';
+      chev.setAttribute('aria-hidden', 'true');
+      chev.textContent = '\u203a';
+      tdChevron.appendChild(chev);
+
+      tr.append(tdId, tdTitle, tdVerdict, tdBox, tdSha, tdAppeals, tdChevron);
+      els.docketTbody.appendChild(tr);
+    }
+
+    if (rows.length > DOCKET_PAGE_SIZE) {
+      els.docketMoreWrap.hidden = false;
+      els.btnDocketMore.textContent = state.docketExpanded
+        ? 'Show less'
+        : `Show more (${rows.length - DOCKET_PAGE_SIZE})`;
+    } else {
+      els.docketMoreWrap.hidden = true;
+    }
+  }
+
+  async function inspectCase(caseId, scrollToStage = true, options = {}) {
+    const { updateUrl = true } = options;
     try {
       const resp = await fetch(`/api/cases/${encodeURIComponent(caseId)}`);
       if (!resp.ok) throw new Error(`Case lookup returned HTTP ${resp.status}`);
       const data = await resp.json();
       renderCaseCard(data, false);
+      if (updateUrl) {
+        updateUrlCaseParam(data.case_id);
+      }
       if (scrollToStage) {
         $('trial-stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
+      return true;
     } catch (err) {
-      showStageError('Could Not Load Case', err?.message || 'Unable to inspect case record.');
+      showStageError('Could not load case', err?.message || 'Unable to load ruling record.');
+      return false;
     }
   }
 
@@ -1208,86 +1253,34 @@
       const resp = await fetch('/api/docket?limit=50');
       if (!resp.ok) throw new Error(`Docket returned HTTP ${resp.status}`);
       const payload = await resp.json();
-      const rows = Array.isArray(payload) ? payload : payload.cases || [];
+      state.docketRows = Array.isArray(payload) ? payload : payload.cases || [];
+      renderDocketRows();
 
-      els.docketTbody.textContent = '';
-      if (rows.length === 0) {
-        const tr = document.createElement('tr');
-        const td = document.createElement('td');
-        td.colSpan = 7;
-        td.className = 'docket-empty-cell';
-        td.textContent = 'No cases filed yet. Trigger one of the 3 Quick-File Exhibits above to populate the immutable docket.';
-        tr.appendChild(td);
-        els.docketTbody.appendChild(tr);
+      if (state.docketRows.length === 0) {
         if (allowAutoSelect && !state.initialLoadDone) {
           state.initialLoadDone = true;
-          els.heroProofId.textContent = 'READY TO FILE';
           els.heroProofTitle.textContent = 'Docket awaits its first case';
-          els.heroProofVerdict.textContent = 'LIVE';
-          els.heroProofCallout.textContent = 'Click any Quick-File Exhibit below · 0 env secrets';
-          els.liveStatusText.textContent = 'Pick a Quick-File Exhibit or file a custom claim.';
+          els.heroProofVerdict.hidden = true;
           setStageState('empty');
         }
         return;
       }
 
-      for (const c of rows) {
-        const tr = document.createElement('tr');
-        tr.setAttribute('data-case-id', c.case_id);
-        if (c.case_id === state.selectedCaseId) tr.classList.add('is-selected');
-        tr.addEventListener('click', () => inspectCase(c.case_id, true));
-
-        const tdId = document.createElement('td');
-        tdId.className = 'mono-cell';
-        tdId.textContent = c.case_id;
-
-        const tdTitle = document.createElement('td');
-        tdTitle.textContent = c.title || 'Untitled Dispute';
-
-        const tdVerdict = document.createElement('td');
-        const pill = document.createElement('span');
-        const tone = verdictTone(c.verdict);
-        pill.className = `docket-verdict-pill is-${tone}`;
-        pill.textContent = normalizeVerdict(c.verdict);
-        tdVerdict.appendChild(pill);
-
-        const tdBox = document.createElement('td');
-        tdBox.className = 'mono-cell';
-        tdBox.textContent = c.box_file_id || c.box_status || 'PENDING';
-
-        const tdSha = document.createElement('td');
-        tdSha.className = 'mono-cell';
-        tdSha.textContent = shortHash(c.local_sha256 || c.box_sha256 || c.sha256, 8);
-
-        const tdAppeals = document.createElement('td');
-        tdAppeals.className = 'mono-cell num-col';
-        tdAppeals.textContent = String(c.appeal_count ?? 0);
-
-        const tdAction = document.createElement('td');
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn-outline btn-sm';
-        btn.textContent = 'Inspect';
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          inspectCase(c.case_id, true);
-        });
-        tdAction.appendChild(btn);
-
-        tr.append(tdId, tdTitle, tdVerdict, tdBox, tdSha, tdAppeals, tdAction);
-        els.docketTbody.appendChild(tr);
-      }
-
       if (allowAutoSelect && !state.initialLoadDone) {
         state.initialLoadDone = true;
+        const requestedCase = new URLSearchParams(window.location.search).get('case');
+        if (requestedCase && CASE_ID_PATTERN.test(requestedCase)) {
+          const ok = await inspectCase(requestedCase, false, { updateUrl: false });
+          if (ok) return;
+        }
         const latestCommitted =
-          rows.find((r) => String(r.box_status || '').toUpperCase() === 'COMMITTED') || rows[0];
+          state.docketRows.find((r) => String(r.box_status || '').toUpperCase() === 'COMMITTED') || state.docketRows[0];
         if (latestCommitted?.case_id) {
-          await inspectCase(latestCommitted.case_id, false);
+          await inspectCase(latestCommitted.case_id, false, { updateUrl: false });
         }
       }
     } catch (err) {
-      els.docketMessage.textContent = `Unable to refresh docket: ${err?.message || 'clerk offline'}.`;
+      els.docketMessage.textContent = `Unable to refresh docket: ${err?.message || 'server offline'}.`;
       els.docketMessage.hidden = false;
       if (!state.activeCase) {
         setStageState('empty');
@@ -1295,9 +1288,6 @@
     }
   }
 
-  /* -------------------------------------------------------------------
-     Hydrate Canonical Exhibits from GET /api/exhibits
-     ------------------------------------------------------------------- */
   async function loadExhibits() {
     try {
       const resp = await fetch('/api/exhibits');
@@ -1316,13 +1306,10 @@
       }
       if (Object.keys(map).length > 0) QUICK_EXHIBITS = map;
     } catch {
-      // Keep matching static fallback when offline during initial render.
+      // Keep bundled fallback exhibit data when offline.
     }
   }
 
-  /* -------------------------------------------------------------------
-     Footer Zero-Secret Health Proof Pill (GET /api/health)
-     ------------------------------------------------------------------- */
   async function loadHealth() {
     try {
       const resp = await fetch('/api/health');
@@ -1330,40 +1317,42 @@
       const h = await resp.json();
       const clerkSecrets = h.clerk_env_secret_count ?? 0;
       const bailiffSecrets = h.bailiff_env_secret_count ?? 0;
-      const clean = clerkSecrets === 0 && bailiffSecrets === 0;
+      const totalSecrets = clerkSecrets + bailiffSecrets;
+      const clean = totalSecrets === 0;
 
       els.proofPill.classList.toggle('is-warn', !clean);
-      els.proofText.textContent = `CLERK ENV SECRETS: ${clerkSecrets} · BAILIFF ENV SECRETS: ${bailiffSecrets} · BOX DELETES: 0`;
-      flashWiretap('secrets', els.wtSecrets, String(clerkSecrets + bailiffSecrets));
+      els.proofText.textContent = 'Box deletes: 0';
+      flashWiretap('secrets', els.wtSecrets, String(totalSecrets));
       if (h.bailiff_golden_checkpoint_id) {
         flashWiretap('checkpoint', els.wtCheckpoint, h.bailiff_golden_checkpoint_id);
       }
-      if (h.model) {
-        els.footerModelPill.textContent = `Model: ${h.model}`;
-      }
     } catch {
       els.proofPill.classList.add('is-warn');
-      els.proofText.textContent = 'CLERK ENV SECRETS: 0 · BAILIFF ENV SECRETS: -- · BOX DELETES: 0';
+      els.proofText.textContent = 'Status unavailable';
     }
   }
 
-  /* -------------------------------------------------------------------
-     Event Listeners & Boot
-     ------------------------------------------------------------------- */
   function bindEvents() {
     els.plaintiffInput.addEventListener('input', () => updateCharCounter(els.plaintiffInput, els.plaintiffCount));
     els.defendantInput.addEventListener('input', () => updateCharCounter(els.defendantInput, els.defendantCount));
     els.appealRebuttal.addEventListener('input', () => updateCharCounter(els.appealRebuttal, els.appealCount));
 
     els.btnHeroAudio.addEventListener('click', toggleHeroAudio);
-    els.btnHeroCtaAudio.addEventListener('click', toggleHeroAudio);
     els.heroAudioPlayer.addEventListener('loadedmetadata', () => {
       if (Number.isFinite(els.heroAudioPlayer.duration)) {
         els.heroAudioDuration.textContent = formatDuration(els.heroAudioPlayer.duration);
+        els.heroAudioDuration.hidden = false;
       }
     });
     els.heroAudioPlayer.addEventListener('ended', () => setHeroAudioPlayingUI(false));
     els.heroAudioPlayer.addEventListener('pause', () => setHeroAudioPlayingUI(false));
+
+    els.heroViewRuling.addEventListener('click', (ev) => {
+      if (state.heroCase?.case_id) {
+        ev.preventDefault();
+        inspectCase(state.heroCase.case_id, true, { updateUrl: true });
+      }
+    });
 
     els.exhibitList.addEventListener('click', (ev) => {
       const btn = ev.target.closest('.exhibit-btn');
@@ -1421,6 +1410,10 @@
     els.appealForm.addEventListener('submit', submitAppeal);
 
     els.btnRefreshDocket.addEventListener('click', () => loadDocket(false));
+    els.btnDocketMore.addEventListener('click', () => {
+      state.docketExpanded = !state.docketExpanded;
+      renderDocketRows();
+    });
     els.btnRefreshHealth.addEventListener('click', loadHealth);
   }
 
@@ -1429,6 +1422,7 @@
     updateCharCounter(els.defendantInput, els.defendantCount);
     updateCharCounter(els.appealRebuttal, els.appealCount);
     bindEvents();
+    setStepperVisible(false);
     setStageState('empty');
     loadExhibits();
     loadDocket(true);

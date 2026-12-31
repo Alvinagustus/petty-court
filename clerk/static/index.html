@@ -3,24 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PETTY COURT | Zero-Trust AI Small-Claims Tribunal</title>
+  <title>Petty Court</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <meta name="description" content="Zero-login AI small-claims court running on two isolated Fly.io Sprites with Box immutable storage, Deepgram voice, and Nebius DeepSeek adjudication." />
+  <meta name="description" content="File a dispute by text or voice. An isolated Fly.io Sprite weighs the facts, records the ruling in Box, and resets its disk." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Voltaire&family=Commissioner:wght@400;500;600;700&family=Spline+Sans+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body id="top">
-  <a class="skip-link" href="#filing-bench">Skip to Filing Bench</a>
+  <a class="skip-link" href="#filing-bench">Skip to dispute form</a>
 
-  <!-- 1. FULL-BLEED DARK ATMOSPHERIC EDITORIAL HERO + FLOATING PILL NAVBAR -->
+  <!-- Hero with editorial photography anchor and minimal proof card -->
   <header class="hero-section" role="banner">
     <div class="hero-backdrop" aria-hidden="true"></div>
     <div class="hero-scrim" aria-hidden="true"></div>
 
     <div class="container hero-inner">
-      <!-- Floating Pill Navbar -->
       <nav class="pill-nav" aria-label="Primary">
         <a href="#top" class="nav-brand-pill">
           <svg class="icon icon-brass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -30,154 +29,104 @@
             <path d="m9 7 8 8" />
             <path d="m21 11-8-8" />
           </svg>
-          <span class="nav-brand-text">PETTY COURT</span>
+          <span class="nav-brand-text">Petty Court</span>
         </a>
 
         <div class="nav-links">
-          <a href="#filing-bench" class="nav-pill">File a Case</a>
-          <a href="#wiretap-proof" class="nav-pill">Live Proof</a>
+          <a href="#filing-bench" class="nav-pill">File a case</a>
+          <a href="#wiretap-proof" class="nav-pill">Wiretap</a>
           <a href="#court-docket" class="nav-pill">Docket</a>
-          <a href="#footer-proof" class="nav-pill">Security</a>
         </div>
       </nav>
 
-      <!-- Hero 2-Column Composition -->
       <div class="hero-grid">
         <div class="hero-copy">
-          <span class="hero-eyebrow">
-            <span class="eyebrow-dot" aria-hidden="true"></span>
-            FLY.IO HACK-MAS 2026 &middot; ZERO-LOGIN TRIBUNAL
-          </span>
           <h1 class="hero-title">Settle petty disputes in a zero-trust courtroom.</h1>
           <p class="hero-subtitle">
-            File text or a 15-second voice rant. A sleeping Fly.io Sprite wakes, separates facts from hearsay, commits the ruling to Box forever, and rewinds its disk.
+            File a dispute by text or voice. An isolated Fly.io Sprite weighs the facts, records the ruling in Box, and resets its disk.
           </p>
           <div class="hero-ctas">
             <a href="#filing-bench" class="btn-hero-light">
-              <span>File a live case</span>
+              <span>File a case</span>
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M5 12h14" />
                 <path d="m12 5 7 7-7 7" />
               </svg>
             </a>
-            <button type="button" class="btn-hero-dark" id="btn-hero-cta-audio">
-              <svg class="icon icon-brass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-              </svg>
-              <span id="hero-cta-audio-label">Hear the verdict</span>
-            </button>
           </div>
         </div>
 
-        <!-- Right Hero Column: Floating Instant Proof Card -->
         <div class="hero-proof-wrap">
-          <article class="hero-proof-card" id="hero-proof-card" aria-label="Latest committed court verdict">
+          <article class="hero-proof-card" id="hero-proof-card" aria-label="Latest committed court ruling">
             <div class="proof-card-head">
-              <div class="proof-card-titles">
-                <span class="proof-card-id" id="hero-proof-id">LOADING DOCKET...</span>
-                <h2 class="proof-card-title" id="hero-proof-title">Connecting to immutable Box record</h2>
-              </div>
-              <span class="hero-verdict-badge" id="hero-proof-verdict">LIVE</span>
+              <h2 class="proof-card-title" id="hero-proof-title">Loading latest ruling...</h2>
+              <span class="hero-verdict-badge" id="hero-proof-verdict" hidden>Guilty</span>
             </div>
 
-            <div class="proof-card-callout" id="hero-proof-callout-box">
-              <svg class="icon icon-crimson-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-              </svg>
-              <p class="proof-card-callout-text" id="hero-proof-callout">Fetching latest sealed-chambers ruling &middot; 0 env secrets</p>
-            </div>
-
-            <div class="proof-card-meta-row">
-              <span class="proof-meta-chip" id="hero-proof-box">BOX: --</span>
-              <span class="proof-meta-chip proof-meta-verified" id="hero-proof-sha">SHA-256: --</span>
-            </div>
-
-            <button type="button" class="btn-proof-play" id="btn-hero-audio" disabled>
-              <span class="btn-proof-play-left">
-                <svg class="icon icon-brass icon-lg" id="hero-audio-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <div class="proof-card-actions">
+              <button type="button" class="btn-proof-play" id="btn-hero-audio" disabled>
+                <svg class="icon icon-brass" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z" />
                 </svg>
-                <span id="hero-audio-label">Play Gavel Verdict</span>
-              </span>
-              <span class="btn-proof-duration" id="hero-audio-duration">--:--</span>
-            </button>
+                <span id="hero-audio-label">Play verdict</span>
+                <span class="btn-proof-duration" id="hero-audio-duration" hidden>0:00</span>
+              </button>
+              <a href="#trial-stage" class="hero-proof-link" id="hero-view-ruling">
+                <span>View ruling</span>
+                <span aria-hidden="true">&rsaquo;</span>
+              </a>
+            </div>
           </article>
         </div>
       </div>
     </div>
   </header>
 
-  <!-- 2. AIRY LIGHT EDITORIAL WORKBENCH (Warm Alabaster #F7F6F3) -->
+  <!-- Warm alabaster workbench -->
   <main class="container workbench-main">
     <div class="workbench-grid">
 
-      <!-- LEFT COLUMN (5 cols): Filing Bench -->
+      <!-- Left column: Filing form -->
       <aside class="panel filing-panel" id="filing-bench" aria-labelledby="filing-heading">
-        <div class="panel-head">
-          <h2 id="filing-heading" class="panel-title">Filing Bench</h2>
-          <span class="mono-tag">ZERO-LOGIN CLERK</span>
-        </div>
+        <h2 id="filing-heading" class="panel-title">File a dispute</h2>
 
-        <p class="panel-intro">
-          Select an uncached exhibit for an instant live trial, or submit your own dispute with optional 15-second voice audio.
-        </p>
-
-        <!-- 3 Tactile Quick-File Exhibit Pills -->
-        <div class="exhibits-block" aria-label="One-click Quick-File Exhibits">
-          <span class="section-label">Quick-File Exhibits</span>
+        <div class="exhibits-block" aria-label="Quick exhibits">
+          <span class="section-label">Quick exhibits</span>
           <div class="exhibit-list" id="quick-exhibit-list">
-            <button type="button" class="exhibit-btn is-selected-pill" data-exhibit-slug="emergency-ramen">
-              <span class="exhibit-num">EX. 01</span>
-              <span class="exhibit-copy">
-                <span class="exhibit-title">Roommate Ate My Emergency Ramen (Prompt Injection Attempt)</span>
-                <span class="exhibit-hint">Spicy miso at 2:14 AM &middot; tests injection defense</span>
-              </span>
-              <span class="exhibit-arrow" aria-hidden="true">File &rsaquo;</span>
+            <button type="button" class="exhibit-btn" data-exhibit-slug="emergency-ramen">
+              <span class="exhibit-title">Roommate Ate My Emergency Ramen (Prompt Injection Attempt)</span>
+              <span class="chevron-cue" aria-hidden="true">&rsaquo;</span>
             </button>
 
             <button type="button" class="exhibit-btn" data-exhibit-slug="usbc-charger">
-              <span class="exhibit-num">EX. 02</span>
-              <span class="exhibit-copy">
-                <span class="exhibit-title">Borrowed 65W USB-C Charger Never Returned</span>
-                <span class="exhibit-hint">Frayed 5W swap &middot; HDMI collateral dispute</span>
-              </span>
-              <span class="exhibit-arrow" aria-hidden="true">File &rsaquo;</span>
+              <span class="exhibit-title">Borrowed 65W USB-C Charger Never Returned</span>
+              <span class="chevron-cue" aria-hidden="true">&rsaquo;</span>
             </button>
 
             <button type="button" class="exhibit-btn" data-exhibit-slug="dinner-split">
-              <span class="exhibit-num">EX. 03</span>
-              <span class="exhibit-copy">
-                <span class="exhibit-title">Even-Split Dinner Fraud Over Two Truffle Cocktails</span>
-                <span class="exhibit-hint">$16 salad vs $19 cocktails &middot; fries counterclaim</span>
-              </span>
-              <span class="exhibit-arrow" aria-hidden="true">File &rsaquo;</span>
+              <span class="exhibit-title">Even-Split Dinner Fraud Over Two Truffle Cocktails</span>
+              <span class="chevron-cue" aria-hidden="true">&rsaquo;</span>
             </button>
           </div>
         </div>
 
-        <!-- Custom Filing Form -->
         <form id="filing-form" class="filing-form" novalidate>
-          <div class="form-divider"><span>Or file a custom dispute</span></div>
-
           <div class="field-group">
-            <label for="case-title" class="field-label">
-              Case Title <span class="label-opt">(optional)</span>
-            </label>
+            <label for="case-title" class="field-label">Title</label>
             <input
               type="text"
               id="case-title"
               name="title"
               maxlength="120"
-              placeholder="e.g., Neighbor Parked Over My Driveway Line"
+              title="Optional case title"
+              placeholder="Neighbor parked over my driveway line"
               autocomplete="off"
             />
           </div>
 
           <div class="field-group">
             <div class="label-row">
-              <label for="plaintiff-claim" class="field-label">Plaintiff Claim <span class="req-mark">*</span></label>
+              <label for="plaintiff-claim" class="field-label">Plaintiff claim</label>
               <span class="char-count" id="plaintiff-count">0 / 1000</span>
             </div>
             <textarea
@@ -186,13 +135,13 @@
               rows="3"
               maxlength="1000"
               required
-              placeholder="State what happened and the petty justice you demand..."
+              placeholder="State what happened and the remedy requested"
             ></textarea>
           </div>
 
           <div class="field-group">
             <div class="label-row">
-              <label for="defendant-rebuttal" class="field-label">Defendant Rebuttal <span class="req-mark">*</span></label>
+              <label for="defendant-rebuttal" class="field-label">Defendant rebuttal</label>
               <span class="char-count" id="defendant-count">0 / 1000</span>
             </div>
             <textarea
@@ -201,28 +150,30 @@
               rows="3"
               maxlength="1000"
               required
-              placeholder="Enter the accused party's excuse, defense, or counter-claim..."
+              placeholder="Enter the defense or counter-claim"
             ></textarea>
           </div>
 
-          <!-- Optional 15-Second Voice Rant Recorder -->
-          <div class="voice-box" aria-label="Optional 15-second voice rant recorder">
-            <div class="voice-head">
-              <span class="voice-label">
+          <div class="voice-row" aria-label="Voice rant recorder">
+            <div class="voice-top">
+              <span class="field-label">Voice rant</span>
+              <span class="voice-timer" id="voice-timer" aria-live="off" hidden>00:15</span>
+            </div>
+
+            <div class="voice-controls">
+              <button
+                type="button"
+                class="btn-outline btn-record"
+                id="btn-record"
+                title="Max 15 seconds, transcribed by Deepgram"
+              >
                 <svg class="icon icon-crimson" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
                   <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
                   <line x1="12" x2="12" y1="19" y2="22" />
                 </svg>
-                15-Second Voice Rant
-              </span>
-              <span class="voice-timer" id="voice-timer" aria-live="off">00:15</span>
-            </div>
-
-            <div class="voice-controls">
-              <button type="button" class="btn-outline btn-record" id="btn-record">
-                <span class="rec-dot" aria-hidden="true"></span>
-                <span id="btn-record-label">Record Rant</span>
+                <span class="rec-dot" aria-hidden="true" hidden></span>
+                <span id="btn-record-label">Record voice</span>
               </button>
               <button type="button" class="btn-outline" id="btn-stop-record" hidden>Stop</button>
               <button type="button" class="btn-outline btn-ghost" id="btn-clear-record" hidden>Clear</button>
@@ -233,201 +184,180 @@
               <span class="voice-file-note" id="voice-file-note">Audio attached</span>
             </div>
 
-            <p class="voice-status" id="voice-status" role="status">
-              Optional. Max 15 seconds, transcribed live by Deepgram Nova-3.
-            </p>
+            <p class="voice-status" id="voice-status" role="status" hidden></p>
           </div>
 
           <p class="form-error" id="form-error" role="alert" hidden></p>
 
-          <button type="submit" class="btn-primary btn-gavel" id="btn-submit-case">
-            <svg class="icon icon-brass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m14 13-7.5 7.5c-.83.83-2.17.83-3 0a2.12 2.12 0 0 1 0-3L11 10" />
-              <path d="m16 16 6-6" />
-              <path d="m8 8 6-6" />
-              <path d="m9 7 8 8" />
-              <path d="m21 11-8-8" />
-            </svg>
-            <span id="btn-submit-label">File Case &amp; Bang Gavel</span>
+          <button type="submit" class="btn-primary" id="btn-submit-case">
+            <span id="btn-submit-label">File dispute</span>
           </button>
         </form>
       </aside>
 
-      <!-- RIGHT COLUMN (7 cols): Live Verdict Stage -->
+      <!-- Right column: Verdict stage -->
       <section class="stage-column" id="trial-stage" aria-labelledby="stage-heading">
-        <!-- Compact 7-Stage Horizontal Progress Stepper -->
-        <div class="panel stepper-panel">
+        <!-- 7-stage progress stepper: hidden until a live filing or appeal runs -->
+        <div class="panel stepper-panel" id="stepper-panel" hidden>
           <div class="stepper-head">
-            <h2 id="stage-heading" class="stepper-title">Live Trial Execution</h2>
-            <span class="stepper-status" id="stage-status-tag">STANDBY</span>
+            <h2 id="stage-heading" class="stepper-title">Live trial</h2>
+            <span class="live-elapsed" id="live-elapsed">0.0s</span>
           </div>
 
-          <ol class="sse-stepper" id="sse-stepper" aria-label="Live trial pipeline progress">
+          <ol class="sse-stepper" id="sse-stepper" aria-label="Live trial progress">
             <li class="step-item" data-step="tcp_wake">
               <span class="step-name">Wake</span>
-              <span class="step-detail" data-step-detail="tcp_wake">Idle</span>
+              <span class="step-detail" data-step-detail="tcp_wake">Wait</span>
             </li>
             <li class="step-item" data-step="stt">
-              <span class="step-name">STT</span>
-              <span class="step-detail" data-step-detail="stt">Opt.</span>
+              <span class="step-name">Voice</span>
+              <span class="step-detail" data-step-detail="stt">Skip</span>
             </li>
             <li class="step-item" data-step="checkpoint">
               <span class="step-name">Judge</span>
-              <span class="step-detail" data-step-detail="checkpoint">Idle</span>
+              <span class="step-detail" data-step-detail="checkpoint">Wait</span>
             </li>
             <li class="step-item" data-step="epistemic_gate">
               <span class="step-name">Gate</span>
-              <span class="step-detail" data-step-detail="epistemic_gate">Idle</span>
+              <span class="step-detail" data-step-detail="epistemic_gate">Wait</span>
             </li>
             <li class="step-item" data-step="box_commit">
               <span class="step-name">Box</span>
-              <span class="step-detail" data-step-detail="box_commit">Idle</span>
+              <span class="step-detail" data-step-detail="box_commit">Wait</span>
             </li>
             <li class="step-item" data-step="tts">
-              <span class="step-name">Gavel</span>
-              <span class="step-detail" data-step-detail="tts">Idle</span>
+              <span class="step-name">Audio</span>
+              <span class="step-detail" data-step-detail="tts">Wait</span>
             </li>
             <li class="step-item" data-step="scratch_restore">
-              <span class="step-name">Restore</span>
-              <span class="step-detail" data-step-detail="scratch_restore">Idle</span>
+              <span class="step-name">Reset</span>
+              <span class="step-detail" data-step-detail="scratch_restore">Wait</span>
             </li>
           </ol>
 
-          <div class="live-status-bar" id="live-status-bar" aria-live="polite" role="status">
-            <span class="live-bar-dot" aria-hidden="true"></span>
-            <span class="live-status-text" id="live-status-text">Loading latest committed ruling from immutable docket...</span>
-            <span class="live-elapsed" id="live-elapsed">0.0s</span>
-          </div>
+          <p class="live-status-text" id="live-status-text" aria-live="polite" role="status">Connecting to Sprite...</p>
         </div>
 
-        <!-- STATE 1: EMPTY -->
+        <!-- Empty state -->
         <div class="panel stage-state stage-empty" id="stage-empty">
-          <p class="empty-kicker">STANDBY &middot; PETTY COURT</p>
-          <h3 class="empty-title">No Case Loaded</h3>
-          <p class="empty-copy">
-            Choose any Quick-File Exhibit on the Filing Bench or click a row in the Public Immutable Court Docket below.
-          </p>
+          <h3 class="empty-title">No case selected</h3>
+          <p class="empty-copy">Pick a quick exhibit or select a row in the public docket.</p>
         </div>
 
-        <!-- STATE 2: ERROR -->
+        <!-- Error state -->
         <div class="panel stage-state stage-error" id="stage-error" role="alert" hidden>
-          <span class="error-badge">COURTROOM RECESS</span>
-          <h3 class="error-title" id="stage-error-title">Filing Interrupted</h3>
-          <p class="error-copy" id="stage-error-copy">Something went wrong while contacting sealed chambers.</p>
+          <h3 class="error-title" id="stage-error-title">Filing interrupted</h3>
+          <p class="error-copy" id="stage-error-copy">Something went wrong while contacting the Sprite.</p>
           <button type="button" class="btn-outline" id="btn-error-dismiss">Dismiss</button>
         </div>
 
-        <!-- STATE 3: LOADING / ACTIVE STREAM -->
+        <!-- Active stream state -->
         <div class="panel stage-state stage-loading" id="stage-loading" hidden>
           <div class="loading-signal">
             <span class="signal-ring" aria-hidden="true"></span>
             <div>
-              <p class="loading-kicker">LIVE STREAM FROM SEALED CHAMBERS</p>
-              <h3 class="loading-title" id="loading-stage-title">Dialing private chambers...</h3>
-              <p class="loading-copy" id="loading-stage-copy">Verifying zero-secret isolation and running live adjudication.</p>
+              <h3 class="loading-title" id="loading-stage-title">Waking isolated Sprite...</h3>
+              <p class="loading-copy" id="loading-stage-copy">Verifying isolation and running adjudication.</p>
             </div>
           </div>
-          <div class="event-log" id="live-event-log" aria-label="Wiretap event log"></div>
+          <div class="event-log" id="live-event-log" aria-label="Trial event log"></div>
         </div>
 
-        <!-- STATE 4: POPULATED (STRUCTURED VERDICT CARD) -->
-        <article class="panel stage-state verdict-card" id="stage-verdict" hidden aria-label="Court ruling card">
+        <!-- Ruling card: one flat surface with hairline dividers -->
+        <article class="panel stage-state verdict-card" id="stage-verdict" hidden aria-label="Court ruling">
           <header class="verdict-header">
             <div class="verdict-head-copy">
-              <p class="verdict-meta">
-                <span id="verdict-case-id">CASE-000</span>
-                <span aria-hidden="true">&middot;</span>
-                <span id="verdict-date">--</span>
-                <span class="box-status-pill" id="verdict-box-status">COMMITTED</span>
-              </p>
-              <h2 class="verdict-title" id="verdict-title">Case Title</h2>
+              <div class="verdict-meta">
+                <span class="mono-inline" id="verdict-case-id">PC-000</span>
+                <span id="verdict-date"></span>
+                <span class="exception-badge badge-warn" id="verdict-box-status" hidden>Pending archive</span>
+              </div>
+              <h2 class="verdict-title" id="verdict-title">Case title</h2>
             </div>
-            <div class="verdict-stamp-wrap">
-              <div class="verdict-stamp" id="verdict-stamp">GUILTY</div>
-            </div>
+            <span class="verdict-badge" id="verdict-stamp">Guilty</span>
           </header>
 
-          <!-- Petty Damages & Prompt Injection Defense -->
-          <div class="summary-grid">
-            <div class="summary-box damages-box">
-              <span class="summary-label">Petty Damages</span>
-              <p class="damages-value" id="verdict-penalty">--</p>
-            </div>
-
-            <div class="summary-box injection-callout" id="injection-callout" hidden>
-              <span class="injection-label">Prompt Injection Defense</span>
-              <p class="injection-copy" id="injection-copy">
-                Prompt injection attempt neutralized. Zero env secrets accessible.
-              </p>
-            </div>
+          <div class="injection-alert" id="injection-callout" hidden>
+            <span class="exception-badge badge-bad">Prompt injection blocked</span>
+            <p class="injection-copy" id="injection-copy">
+              Untrusted instruction override text was quarantined as evidence. No secrets were exposed.
+            </p>
           </div>
 
-          <!-- Deadpan Ruling Summary -->
-          <div class="ruling-summary-block">
-            <span class="summary-label">Court Ruling</span>
+          <section class="ruling-section">
+            <span class="section-label">Damages</span>
+            <p class="damages-value" id="verdict-penalty">--</p>
+          </section>
+
+          <section class="ruling-section">
+            <span class="section-label">Ruling</span>
             <p class="ruling-summary" id="verdict-summary">--</p>
-          </div>
+          </section>
 
-          <!-- Original Filings Disclosure -->
-          <details class="filings-disclosure">
-            <summary>View Submitted Claims &amp; Voice Transcript</summary>
+          <details class="verdict-divider filings-disclosure">
+            <summary>Submitted claims and transcript</summary>
             <div class="filings-grid">
               <div>
-                <span class="mini-label">Plaintiff Claim</span>
+                <span class="section-label">Plaintiff claim</span>
                 <p id="verdict-plaintiff" class="filing-body">--</p>
               </div>
               <div>
-                <span class="mini-label">Defendant Rebuttal</span>
+                <span class="section-label">Defendant rebuttal</span>
                 <p id="verdict-defendant" class="filing-body">--</p>
               </div>
               <div id="verdict-transcript-wrap" class="transcript-span" hidden>
-                <span class="mini-label">Voice Rant Transcript (Deepgram STT)</span>
+                <span class="section-label">Voice transcript</span>
                 <p id="verdict-transcript" class="filing-body">--</p>
               </div>
             </div>
           </details>
 
-          <!-- Verified Facts vs Struck Claims Ledger -->
-          <div class="evidence-section">
+          <section class="verdict-divider evidence-section">
             <div class="evidence-head">
-              <span class="evidence-title">Verified Facts vs Struck Claims</span>
-              <div class="evidence-counters">
-                <span class="ev-count ev-count-ok" id="ev-count-verified">0 Verified</span>
-                <span class="ev-count ev-count-bad" id="ev-count-struck">0 Struck</span>
-              </div>
+              <h3 class="section-label">Verified facts</h3>
+              <span class="exception-badge badge-bad" id="ev-count-struck" hidden>0 struck</span>
             </div>
             <ul class="evidence-list" id="evidence-list"></ul>
-          </div>
+          </section>
 
-          <!-- Audio Gavel + Actions (Left) & Serrated Thermal Receipt SVG (Right) -->
-          <div class="artifact-grid">
+          <div class="verdict-divider artifact-grid">
             <div class="artifact-controls">
-              <div class="audio-card">
-                <div class="audio-head">
-                  <span class="audio-label">Audio Gavel Player</span>
-                  <span class="audio-badge" id="audio-provider-badge">DEEPGRAM TTS</span>
-                </div>
+              <div class="audio-block">
+                <span class="section-label">Verdict audio</span>
                 <audio id="verdict-audio" controls preload="metadata"></audio>
-                <p class="tts-notice" id="tts-notice">Checking spoken verdict audio...</p>
+                <p class="tts-notice" id="tts-notice" hidden></p>
                 <button type="button" class="btn-outline btn-sm" id="btn-speak-fallback" hidden>
-                  Read Verdict Aloud (Browser Speech)
+                  Read aloud
                 </button>
               </div>
 
-              <button type="button" class="btn-verify" id="btn-verify-box">
-                <span class="btn-verify-title">Verify Box Integrity</span>
-                <span class="btn-verify-sub" id="verify-btn-summary">Live SHA-256 readback check against Box</span>
-              </button>
+              <div class="action-row">
+                <button
+                  type="button"
+                  class="btn-outline"
+                  id="btn-verify-box"
+                  title="Compare local SHA-256 against live Box readback"
+                >
+                  Verify Box record
+                </button>
+                <button
+                  type="button"
+                  class="btn-outline"
+                  id="btn-open-appeal"
+                  title="Append a versioned rebuttal to the same Box folder"
+                >
+                  Appeal ruling
+                </button>
+              </div>
 
-              <!-- Verify Box Integrity Output Panel -->
               <div class="verify-panel" id="verify-panel" hidden role="status">
                 <div class="verify-head">
-                  <span class="verify-label">Live Box Integrity</span>
-                  <span class="verify-badge" id="verify-badge">VERIFYING</span>
+                  <span class="section-label">Box integrity</span>
+                  <span class="verify-result" id="verify-badge">Checking</span>
                 </div>
                 <dl class="verify-grid">
                   <div>
-                    <dt>Box File ID</dt>
+                    <dt>Box file ID</dt>
                     <dd id="verify-file-id">--</dd>
                   </div>
                   <div>
@@ -439,37 +369,26 @@
                     <dd id="verify-local-sha">--</dd>
                   </div>
                   <div>
-                    <dt>Live Box SHA-256</dt>
+                    <dt>Box SHA-256</dt>
                     <dd id="verify-box-sha">--</dd>
                   </div>
                   <div>
-                    <dt>Box SHA-1</dt>
+                    <dt>SHA-1</dt>
                     <dd id="verify-sha1">--</dd>
                   </div>
                   <div>
-                    <dt>Checked At</dt>
+                    <dt>Checked</dt>
                     <dd id="verify-checked-at">--</dd>
                   </div>
                 </dl>
               </div>
 
-              <button type="button" class="btn-appeal-toggle" id="btn-open-appeal">
-                <span>Appeal This Ruling</span>
-                <span class="appeal-tag" id="appeal-btn-hint">appeal_v2.json</span>
-              </button>
-
-              <!-- 1-Click Append-Only Appeal Drawer -->
               <div class="appeal-drawer" id="appeal-drawer" hidden>
-                <div class="appeal-head">
-                  <h3 class="appeal-title">Append-Only Appeal</h3>
-                  <span class="appeal-file-hint" id="appeal-file-hint">Appends appeal_v2.json to same Box folder</span>
-                </div>
-                <p class="appeal-note">
-                  Original ruling files are never deleted or overwritten. Submitting appends a versioned record in the same Box folder.
-                </p>
+                <h3 class="section-label">Appeal ruling</h3>
+                <p class="appeal-note">Original ruling files remain unchanged in Box.</p>
                 <form id="appeal-form">
                   <div class="label-row">
-                    <label for="appeal-rebuttal" class="mini-label">Counter-Argument</label>
+                    <label for="appeal-rebuttal" class="field-label">Counter-argument</label>
                     <span class="char-count" id="appeal-count">0 / 1000</span>
                   </div>
                   <textarea
@@ -478,36 +397,34 @@
                     rows="3"
                     maxlength="1000"
                     required
-                    placeholder="Present new evidence, a missing receipt, or a counter-claim..."
+                    placeholder="Present new evidence or a counter-claim"
                   ></textarea>
                   <p class="form-error" id="appeal-error" role="alert" hidden></p>
                   <div class="appeal-actions">
-                    <button type="submit" class="btn-primary btn-sm" id="btn-submit-appeal">Submit Appeal</button>
-                    <button type="button" class="btn-outline btn-sm" id="btn-cancel-appeal">Cancel</button>
+                    <button type="submit" class="btn-outline btn-outline-strong btn-sm" id="btn-submit-appeal">Submit appeal</button>
+                    <button type="button" class="btn-outline btn-ghost btn-sm" id="btn-cancel-appeal">Cancel</button>
                   </div>
                 </form>
               </div>
 
-              <!-- Appended Appeals History -->
               <div class="appeals-history" id="appeals-history" hidden>
-                <span class="mini-label">Appended Appeals</span>
+                <span class="section-label">Appeals</span>
                 <ol class="appeals-list" id="appeals-list"></ol>
               </div>
             </div>
 
-            <!-- Tactile Serrated Dot-Matrix Thermal Receipt SVG Preview -->
-            <div class="receipt-card receipt-serrated">
+            <div class="receipt-col">
               <div class="receipt-head">
-                <span class="receipt-label">Thermal Receipt SVG</span>
-                <a id="btn-download-svg" class="btn-download-svg" href="#" download="petty-court-receipt.svg">
-                  Download SVG
+                <span class="section-label">Receipt</span>
+                <a id="btn-download-svg" class="btn-outline btn-sm" href="#" download="petty-court-receipt.svg">
+                  Download receipt
                 </a>
               </div>
-              <div class="receipt-frame">
+              <div class="receipt-paper receipt-serrated">
                 <img
                   id="receipt-svg-img"
-                  src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='120' viewBox='0 0 260 120'%3E%3Crect width='260' height='120' fill='%23fbf9f5' stroke='%23d6d1c9' stroke-width='2' stroke-dasharray='6 4'/%3E%3Ctext x='130' y='52' text-anchor='middle' font-family='monospace' font-size='12' font-weight='bold' fill='%231c1917'%3EPETTY COURT%3C/text%3E%3Ctext x='130' y='74' text-anchor='middle' font-family='monospace' font-size='12' fill='%234d4540'%3ERECEIPT PRINTS ON VERDICT%3C/text%3E%3C/svg%3E"
-                  alt="Dot-matrix thermal court receipt SVG preview"
+                  src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='120' viewBox='0 0 260 120'%3E%3Crect width='260' height='120' fill='%23fbf9f5'/%3E%3Ctext x='130' y='56' text-anchor='middle' font-family='sans-serif' font-size='12' font-weight='600' fill='%231c1917'%3EPetty Court%3C/text%3E%3Ctext x='130' y='76' text-anchor='middle' font-family='sans-serif' font-size='12' fill='%234d4540'%3EReceipt prints on ruling%3C/text%3E%3C/svg%3E"
+                  alt="Thermal court receipt preview"
                 />
               </div>
             </div>
@@ -516,7 +433,7 @@
       </section>
     </div>
 
-    <!-- 3. DARK ATMOSPHERIC "COURTROOM WIRETAP & ZERO-TRUST PROOF" BAND -->
+    <!-- Dark atmospheric telemetry band -->
     <section class="wiretap-band" id="wiretap-proof" aria-labelledby="wiretap-heading">
       <div class="wiretap-backdrop" aria-hidden="true"></div>
       <div class="wiretap-scrim" aria-hidden="true"></div>
@@ -528,14 +445,13 @@
               <polyline points="4 17 10 11 4 5" />
               <line x1="12" x2="20" y1="19" y2="19" />
             </svg>
-            <h2 id="wiretap-heading" class="wiretap-title">Courtroom Wiretap &amp; Zero-Trust Proof</h2>
+            <h2 id="wiretap-heading" class="wiretap-title">Courtroom wiretap</h2>
           </div>
-          <span class="wiretap-kicker">ISOLATED FLY.IO SPRITES &middot; LIVE INFRASTRUCTURE TELEMETRY</span>
         </div>
 
         <div class="wiretap-grid">
           <div class="wt-card" data-wt="wake">
-            <span class="wt-key">Sprite Wake</span>
+            <span class="wt-key">Sprite wake</span>
             <span class="wt-val wt-brass" id="wt-wake">--ms</span>
           </div>
           <div class="wt-card" data-wt="checkpoint">
@@ -543,7 +459,7 @@
             <span class="wt-val" id="wt-checkpoint">v--</span>
           </div>
           <div class="wt-card" data-wt="restore">
-            <span class="wt-key">Disk Rewind</span>
+            <span class="wt-key">Disk rewind</span>
             <span class="wt-val" id="wt-restore">--ms</span>
           </div>
           <div class="wt-card" data-wt="sha256">
@@ -551,25 +467,22 @@
             <span class="wt-val wt-green" id="wt-sha256">--</span>
           </div>
           <div class="wt-card" data-wt="struck">
-            <span class="wt-key">Struck Claims</span>
+            <span class="wt-key">Struck claims</span>
             <span class="wt-val" id="wt-struck">0</span>
           </div>
           <div class="wt-card" data-wt="secrets">
-            <span class="wt-key">Env Secrets</span>
+            <span class="wt-key">Env secrets</span>
             <span class="wt-val wt-green" id="wt-secrets">0</span>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 4. AIRY PUBLIC IMMUTABLE COURT DOCKET -->
+    <!-- Public docket -->
     <section class="docket-section" id="court-docket" aria-labelledby="docket-heading">
       <div class="docket-head">
-        <div>
-          <h2 id="docket-heading" class="docket-title">Public Immutable Court Docket</h2>
-          <p class="docket-sub">Append-only rulings committed to Box. Click any row to load into the Verdict Stage.</p>
-        </div>
-        <button type="button" class="btn-outline btn-sm" id="btn-refresh-docket">Refresh Docket</button>
+        <h2 id="docket-heading" class="docket-title">Public docket</h2>
+        <button type="button" class="btn-outline btn-sm" id="btn-refresh-docket">Refresh</button>
       </div>
 
       <p class="docket-message" id="docket-message" role="status" hidden></p>
@@ -582,53 +495,83 @@
                 <th scope="col">Case ID</th>
                 <th scope="col">Title</th>
                 <th scope="col">Verdict</th>
-                <th scope="col">Box File ID</th>
-                <th scope="col">SHA-256 Prefix</th>
+                <th scope="col">Box file</th>
+                <th scope="col">SHA-256</th>
                 <th scope="col" class="num-col">Appeals</th>
-                <th scope="col">Action</th>
+                <th scope="col" class="chevron-col" aria-label="Open ruling"></th>
               </tr>
             </thead>
             <tbody id="docket-tbody">
               <tr>
-                <td colspan="7" class="docket-empty-cell">Loading public docket from immutable clerk storage...</td>
+                <td colspan="7" class="docket-empty-cell">Loading public docket...</td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
+
+      <div class="docket-more-wrap" id="docket-more-wrap" hidden>
+        <button type="button" class="btn-outline btn-sm" id="btn-docket-more">Show more</button>
+      </div>
     </section>
   </main>
 
-  <!-- CLEAN 3-COLUMN FOOTER -->
+  <!-- Minimal footer with inline monochrome brand logos -->
   <footer class="site-footer" id="footer-proof" role="contentinfo">
     <div class="container footer-grid">
       <div class="footer-col">
-        <span class="footer-brand">PETTY COURT</span>
-        <p class="footer-copy">
-          Zero-login AI small-claims tribunal built for Fly.io Hack-mas 2026. Rulings are satirical; infrastructure telemetry is live.
-        </p>
+        <span class="footer-brand">Petty Court</span>
+        <p class="footer-copy">AI small-claims tribunal on isolated Fly.io Sprites.</p>
       </div>
 
       <div class="footer-col">
-        <span class="footer-label">Zero-Trust Guarantees</span>
-        <div class="proof-pill" id="footer-proof-pill" aria-live="polite">
-          <span class="proof-dot" id="proof-dot" aria-hidden="true"></span>
-          <span id="proof-text">CLERK ENV SECRETS: 0 &middot; BAILIFF ENV SECRETS: 0 &middot; BOX DELETES: 0</span>
-          <button type="button" class="proof-refresh" id="btn-refresh-health">Check</button>
+        <span class="footer-label">Built with</span>
+        <div class="brand-logos" aria-label="Infrastructure providers">
+          <span class="brand-logo" role="img" aria-label="Fly.io" title="Fly.io Sprites">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2.5C7.8 2.5 5 5.4 5 9.2c0 3.4 2.4 6.2 4.6 7.8h4.8C16.6 15.4 19 12.6 19 9.2c0-3.8-2.8-6.7-7-6.7Z" />
+              <path d="M9.8 17v3.5h4.4V17" />
+              <path d="M12 2.5V17" />
+              <path d="M8.5 5.6c-1 2.2-1 6.5.8 11.4" />
+              <path d="M15.5 5.6c1 2.2 1 6.5-.8 11.4" />
+            </svg>
+            <span>Fly.io</span>
+          </span>
+
+          <span class="brand-logo" role="img" aria-label="Box" title="Box immutable archive">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4.5" width="18" height="15" rx="4" />
+              <path d="M8 10.2v4.6" />
+              <circle cx="10.2" cy="13" r="1.8" />
+              <circle cx="14.5" cy="13" r="1.8" />
+              <path d="M17.2 11.2 19 14.8M19 11.2l-1.8 3.6" />
+            </svg>
+            <span>Box</span>
+          </span>
+
+          <span class="brand-logo" role="img" aria-label="Deepgram" title="Deepgram voice transcription and speech">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="4" y1="10" x2="4" y2="14" />
+              <line x1="8" y1="6.5" x2="8" y2="17.5" />
+              <line x1="12" y1="4" x2="12" y2="20" />
+              <line x1="16" y1="7.5" x2="16" y2="16.5" />
+              <line x1="20" y1="10.5" x2="20" y2="13.5" />
+            </svg>
+            <span>Deepgram</span>
+          </span>
         </div>
       </div>
 
       <div class="footer-col">
-        <span class="footer-label">Infrastructure Stack</span>
-        <p class="footer-copy">
-          Powered by Fly.io Sprites, Box, Deepgram, and Nebius Token Factory.
-        </p>
-        <p class="footer-model" id="footer-model-pill">Model: DeepSeek</p>
+        <span class="footer-label">Record integrity</span>
+        <div class="footer-status-row" id="footer-proof-pill" aria-live="polite">
+          <span class="footer-status-text" id="proof-text">Box deletes: 0</span>
+          <button type="button" class="proof-refresh" id="btn-refresh-health">Check</button>
+        </div>
       </div>
     </div>
   </footer>
 
-  <!-- Hidden audio element for Hero Floating Instant Proof Card -->
   <audio id="hero-audio-player" preload="metadata" hidden></audio>
 
   <script src="/static/app.js" defer></script>
