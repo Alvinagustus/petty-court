@@ -5,7 +5,9 @@ Petty Court turns minor disagreements into formal small-claims courtroom rulings
 Built for Fly.io Hack-mas 2026 on **Fly.io Sprites**, **Box**, and **Deepgram**.
 
 - Live demo: [https://petty-court-b6wzq.sprites.app](https://petty-court-b6wzq.sprites.app) (no login required, wakes on HTTP request)
-- Source code: [https://github.com/Alvinagustus/petty-court](https://github.com/Alvinagustus/petty-court)
+- Demo video: [Watch on X](https://x.com/AlvinAgustus/status/2138481831444197526)
+
+![Petty Court live interface showing dispute filing, verdict grounding, thermal receipt, courtroom wiretap, and public docket](docs/screenshots/petty-court-live.png)
 
 ## What it does
 
