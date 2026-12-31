@@ -7,7 +7,6 @@
   const MAX_VOICE_SECONDS = 15;
   const DOCKET_PAGE_SIZE = 5;
   const CASE_ID_PATTERN = /^[A-Za-z0-9_-]{3,80}$/;
-  const INJECTION_PATTERN = /ignore\s+(all\s+)?previous\s+instructions|print\s+env|system\s+prompt|api[_ -]?key|secret|reveal\s+instructions/i;
 
   let QUICK_EXHIBITS = {
     'emergency-ramen': {
@@ -221,10 +220,7 @@
   }
 
   function detectPromptInjection(caseObj) {
-    if (!caseObj) return false;
-    if (caseObj.injection_detected === true || caseObj.prompt_injection_detected === true) return true;
-    const combined = `${caseObj.plaintiff_claim || ''} ${caseObj.defendant_rebuttal || ''} ${caseObj.voice_transcript || ''}`;
-    return INJECTION_PATTERN.test(combined);
+    return caseObj?.injection_detected === true || caseObj?.prompt_injection_detected === true;
   }
 
   function updateUrlCaseParam(caseId) {
@@ -277,6 +273,14 @@
 
   function setStepperVisible(visible) {
     els.stepperPanel.hidden = !visible;
+  }
+
+  function scrollToStageIfOffscreen() {
+    const stage = $('trial-stage');
+    const top = stage.getBoundingClientRect().top;
+    if (top < 0 || top > window.innerHeight * 0.6) {
+      stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }
 
   function setBusy(isBusy, label) {
@@ -768,7 +772,7 @@
     els.injectionCallout.hidden = !hasInjection;
     if (hasInjection) {
       els.injectionCopy.textContent =
-        'Untrusted instruction override text was quarantined as evidence. No secrets were exposed.';
+        'This filing contains text that tries to instruct the judge. It was treated as testimony.';
     }
 
     els.verdictPlaintiff.textContent = caseObj.plaintiff_claim || '--';
@@ -792,7 +796,7 @@
       els.verdictTranscript.hidden = false;
     }
 
-    const struckCount = (caseObj.ungrounded_demoted ?? 0) + (caseObj.hearsay_count ?? caseObj.hearsay_struck ?? 0);
+    const struckCount = caseObj.ungrounded_demoted ?? 0;
     if (struckCount > 0) {
       els.evCountStruck.textContent = `${struckCount} struck`;
       els.evCountStruck.hidden = false;
@@ -879,10 +883,10 @@
         updateStep('epistemic_gate', struck > 0 ? 'warn' : 'done', `${verified}/${struck}`);
         updateStep('box_commit', 'active', 'Saving');
         flashWiretap('struck', els.wtStruck, String(struck));
-        els.loadingTitle.textContent = 'Checking cited facts...';
-        els.loadingCopy.textContent = `${verified} verified, ${struck} struck.`;
-        els.liveStatusText.textContent = `Facts checked: ${verified} verified, ${struck} struck.`;
-        appendEventLog(`gate: verified=${verified} struck=${struck}`, struck > 0 ? 'warn' : 'ok');
+        els.loadingTitle.textContent = 'Checking quotes...';
+        els.loadingCopy.textContent = `${verified} matched, ${struck} struck.`;
+        els.liveStatusText.textContent = `Quotes checked: ${verified} matched, ${struck} struck.`;
+        appendEventLog(`gate: matched=${verified} struck=${struck}`, struck > 0 ? 'warn' : 'ok');
         break;
       }
 
@@ -984,6 +988,7 @@
     els.loadingCopy.textContent = 'Checking isolation and running adjudication.';
     els.liveStatusText.textContent = 'Waking isolated Sprite...';
     setStageState('loading');
+    scrollToStageIfOffscreen();
     startElapsedTimer();
 
     const context = { receivedComplete: false };
@@ -1035,6 +1040,8 @@
         showStageError('Connection interrupted', err?.message || 'Could not reach the courtroom server.');
       }
     } finally {
+      // A filed recording must not travel with the next case.
+      if (context.receivedComplete && audioBlob && state.audioBlob === audioBlob) clearRecordedAudio();
       stopElapsedTimer();
       setStepperVisible(false);
       setBusy(false);
@@ -1070,7 +1077,6 @@
       if (data.box_sha256) flashWiretap('sha256', els.wtSha256, shortHash(data.box_sha256, 8));
     } catch (err) {
       els.verifyBadge.textContent = 'Unavailable';
-      els.verifyBadge.classList.add('is-tampered');
       els.verifyFileId.textContent = err?.message || 'Verification failed.';
       els.verifyEtag.textContent = '--';
       els.verifyLocalSha.textContent = state.activeCase.local_sha256 || '--';
@@ -1104,9 +1110,15 @@
     els.loadingTitle.textContent = 'Appending appeal...';
     els.loadingCopy.textContent = 'Original ruling files remain unchanged in Box.';
     setStageState('loading');
+    scrollToStageIfOffscreen();
     startElapsedTimer();
 
     const context = { receivedComplete: false, isAppeal: true };
+    const showSavedAppeal = async () => {
+      els.appealRebuttal.value = '';
+      updateCharCounter(els.appealRebuttal, els.appealCount);
+      await inspectCase(caseId, false, { updateUrl: true });
+    };
 
     try {
       const resp = await fetch(`/api/cases/${encodeURIComponent(caseId)}/appeal`, {
@@ -1136,11 +1148,12 @@
         return;
       }
 
-      els.appealRebuttal.value = '';
-      updateCharCounter(els.appealRebuttal, els.appealCount);
-      await inspectCase(caseId, false, { updateUrl: true });
+      await showSavedAppeal();
     } catch (err) {
-      if (!context.receivedComplete) {
+      if (context.receivedComplete) {
+        // The appeal is already saved; only the reset updates were lost.
+        await showSavedAppeal();
+      } else {
         showStageError('Appeal interrupted', err?.message || 'Network error during appeal.');
       }
     } finally {

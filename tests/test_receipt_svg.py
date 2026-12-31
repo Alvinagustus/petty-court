@@ -31,7 +31,15 @@ def test_receipt_svg_escapes_html_and_is_deterministic():
     assert "CH. 47 PUBLIC ACCESS BROADCAST" in svg1
     assert "CH. 98" not in svg1
     assert "1420 ms" in svg1
-    assert "DEFUSED" in svg1
+    assert "FLAGGED" in svg1
+    assert "ENV SECRETS : NOT RECORDED" in svg1
+
+
+def test_receipt_env_secret_line_uses_recorded_count():
+    case = {"case_id": "PC-1", "telemetry": {"env_secret_count": 0}}
+    assert "ENV SECRETS : 0<" in render_receipt_svg(case)
+    case["telemetry"]["env_secret_count"] = 2
+    assert "ENV SECRETS : 2<" in render_receipt_svg(case)
 
 
 def test_receipt_svg_no_double_escape_and_non_hex_sha():

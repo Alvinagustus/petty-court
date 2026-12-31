@@ -1,6 +1,6 @@
 # Petty Court
 
-Petty Court turns minor disagreements into formal small-claims courtroom rulings. Submit a dispute by text or a 15-second voice rant, watch the judge verify every claim against your words, hear the verdict read aloud, and download a dot-matrix thermal receipt. Every case is saved to an append-only Box archive, and the private judge VM resets to a clean checkpoint after each ruling.
+Petty Court turns minor disagreements into formal small-claims courtroom rulings. Submit a dispute by text or a 15-second voice rant, watch the court check every quote against your words, hear the verdict read aloud, and download a dot-matrix thermal receipt. Every case is saved to an append-only Box archive, and the private judge VM resets to a clean checkpoint after each ruling, even if you close the tab early.
 
 Built for Fly.io Hack-mas 2026 on **Fly.io Sprites**, **Box**, and **Deepgram**.
 
@@ -14,11 +14,11 @@ Built for Fly.io Hack-mas 2026 on **Fly.io Sprites**, **Box**, and **Deepgram**.
 - Accepts claims through a zero-login courtroom web interface or three one-click quick exhibits, including a prompt-injection test (**Roommate Ate My Emergency Ramen**).
 - Records optional browser voice rants up to 15 seconds and transcribes them with **Deepgram Nova-3**.
 - Streams live courtroom progress from intake to final filing over server-sent events.
-- Checks every factual claim in the draft ruling against the submitted text with a deterministic Python check. Unsupported quotes are marked `STRUCK: UNGROUNDED`. The same step catches prompt-injection attempts and clamps inflated dollar amounts.
+- Extracts claims with supporting quotes, then checks each quote against the submitted text in plain Python before the judge rules. Quotes that do not appear, or that drop a negation ("did not eat" quoted as "eat"), are marked `STRUCK: UNGROUNDED`. The same step flags common prompt-injection phrasing, and flagged cases cannot award four-figure damages.
 - Reads the verdict aloud with **Deepgram Aura** (`aura-2-thalia-en`), falling back to browser speech synthesis if audio generation fails.
 - Renders a dot-matrix Thermal Receipt SVG for each ruling.
 - Archives every case to an append-only **Box** folder (`exhibit.json`, `verdict.json`, and `ruling.md`). You can file a one-click append-only appeal (`appeal_v2.json`) and verify live SHA-256 integrity through `/api/cases/{id}/verify`.
-- Resets the private chambers VM to its clean `v15` checkpoint after each case commits, clearing temporary files and rotating its boot ID.
+- Resets the private chambers VM to its clean golden checkpoint after each case commits, clearing temporary files and rotating its boot ID.
 
 ## How the two Sprites work
 
@@ -31,7 +31,7 @@ flowchart LR
     B -->|"Sprites Connector"| BOX["Box (Append-Only Docket)"]
     B -->|"Sprites Connector"| DG["Deepgram (Nova-3 and Aura)"]
     B -->|"Sprites Connector"| LLM["Configured Judge Model"]
-    C -.->|"Reset to v15 after commit"| B
+    C -.->|"Reset to golden checkpoint"| B
 ```
 
 - `petty-court` serves the public web UI, stores the local SQLite docket, caches verdict audio, and tracks pending Box uploads. It holds `0` provider secrets and `0` Sprites Connector grants.
@@ -40,8 +40,8 @@ flowchart LR
 ## Why Sprites Connectors, Box, and Deepgram matter
 
 - **Fly.io Sprites Connectors.** Neither Sprite stores API keys in environment variables. Connectors inject credentials at the host gateway, scoped exclusively to `petty-bailiff`. Application code never sends upstream `Authorization` headers.
-- **Golden-checkpoint reset (`v15`).** After a case commits to SQLite on `petty-court`, `petty-bailiff` restores checkpoint `v15`. This wipes `/home/sprite/app/scratch` and rotates the `boot_id` UUID shown in the UI so no case can leak state into the next one.
-- **Box append-only archive.** `bailiff/box_client.py` contains `0` delete calls. Each case gets its own immutable files in Box, verified live by SHA-256 hash and Box `etag` or `sha1` checks through `/api/cases/{id}/verify`.
+- **Golden-checkpoint reset.** After a case commits to SQLite on `petty-court`, `petty-bailiff` restores its golden checkpoint. This takes about 4 to 10 seconds, wipes `/home/sprite/app/scratch` and rotates the `boot_id` UUID so no case can leak state into the next one.
+- **Box append-only archive.** `bailiff/box_client.py` contains `0` delete calls. The app never deletes or overwrites a case file. `/api/cases/{id}/verify` downloads `verdict.json` from Box and compares its SHA-256 hash with the one stored on `petty-court`.
 - **Deepgram voice pipeline.** Nova-3 transcribes spoken rants directly into text claims, and Aura turns the final written verdict into deadpan spoken audio.
 
 | Control | `petty-court` | `petty-bailiff` |
@@ -49,14 +49,16 @@ flowchart LR
 | Provider secrets in environment | `0` | `0` |
 | Box, Deepgram, and Custom API connector grants | None | Scoped exclusively to `petty-bailiff` |
 | Internal auth | Sends `X-Court-Seal` | Rejects missing or wrong seal (`403` or `503`) |
-| Post-ruling state | Keeps durable SQLite record | Restores `v15` checkpoint and wipes scratch disk |
+| Post-ruling state | Keeps durable SQLite record | Restores golden checkpoint and wipes scratch disk |
 
 ## Code layout
 
 - `clerk/clerk_app.py`: Public web server, SSE stream, SQLite docket, background Box retry queue (`PENDING_BOX_COMMIT`), Thermal Receipt SVG renderer, and Box integrity verifier.
+- `clerk/background.py`: Finishes each filing and the reset after a browser disconnect, holding the Sprite awake with the Tasks API.
+- `clerk/chambers_gate.py`: Makes Box checks wait for a chambers reset, and the reset wait for running checks.
 - `clerk/exhibits.py`: Three preloaded Quick-File Exhibits (**Exhibit A: Emergency Ramen**, **Exhibit B: USB-C Charger**, and **Exhibit C: Group Dinner Split**).
-- `bailiff/bailiff_server.py`: Private chambers server enforcing `X-Court-Seal`, coordinating adjudication, running voice calls, uploading to Box, and triggering `v15` restore.
-- `bailiff/nebius_judge.py`: Two-pass JSON judge pipeline and deterministic quote-grounding check (strips hidden Unicode characters, flags prompt injections, clamps dollar amounts, and demotes unsupported quotes).
+- `bailiff/bailiff_server.py`: Private chambers server enforcing `X-Court-Seal`, coordinating adjudication, running voice calls, uploading to Box, and triggering the checkpoint restore.
+- `bailiff/nebius_judge.py`: Two-pass JSON judge pipeline and deterministic quote-grounding check (strips hidden Unicode characters, flags prompt injections, limits damages on flagged cases, and demotes unsupported quotes).
 - `bailiff/box_client.py`: Append-only multipart uploader for Box with bounded 90-second retries.
 - `bailiff/deepgram_client.py`: Deepgram `/v1/listen` (Nova-3) and `/v1/speak` (Aura) client.
 
@@ -98,7 +100,7 @@ The script performs six steps:
 
 ## Verification
 
-- `52/52` pytest tests pass.
+- `85/85` pytest tests pass.
 - Live HTTP checks and headless Chromium Playwright checks pass against `https://petty-court-b6wzq.sprites.app` with `0` console errors and `0` page errors.
 - **Noisy-environment voice rant E2E (`Deepgram Nova-3`)**: Tested live via browser `Record voice` (`MediaRecorder` -> multipart `/api/cases` -> Deepgram Nova-3 `/v1/listen`) using spoken audio mixed with 4-stream overlapping cafe chatter, room rumble, and clatter transients at `8.75 dB` active SNR (`16 kHz` mono WAV). Result: `100%` exact word-for-word transcript match (`0%` WER), original noisy recording playable directly above the transcript (`GET /api/cases/PC-20261231043045-06718F/voice-rant`, `audio/webm`), live Box SHA-256 verification (`2688820831094`, `Verified match`), Deepgram Aura verdict audio, and `Env secrets: 0`.
   - Inspect live verifiable case (expand **Submitted claims and transcript** to play the original noisy cafe recording above the transcript, play the verdict audio, or click **Verify Box record**): [https://petty-court-b6wzq.sprites.app/?case=PC-20261231043045-06718F](https://petty-court-b6wzq.sprites.app/?case=PC-20261231043045-06718F)
@@ -107,6 +109,8 @@ The script performs six steps:
 
 ## Limits
 
+- The quote check confirms that a quote exists in the filing. It does not prove the claim is true, and it does not check the wording of the final ruling.
+- Prompt-injection flags come from a fixed set of patterns, so unusual phrasing can go unflagged. Isolation does not depend on them: the judge model has no tools and never receives credentials.
 - The live demo runs on one `petty-court` SQLite database and one `petty-bailiff` Sprite protected by an in-process async lock. Concurrent rulings run one at a time.
 - Voice uploads are capped at 15 seconds and 5 MB (`MAX_AUDIO_BYTES`). Text claims are capped at 1,000 characters (`MAX_CLAIM_CHARS`).
 - Spoken audio depends on Deepgram connector availability. If synthesis fails, the browser falls back to built-in speech synthesis.
@@ -117,7 +121,7 @@ The script performs six steps:
 
 Built for Fly.io Hack-mas 2026 using:
 
-- **Fly.io Sprites** for isolated microVMs, golden-checkpoint reset (`v15`), and keyless Connectors.
+- **Fly.io Sprites** for isolated microVMs, golden-checkpoint reset, and keyless Connectors.
 - **Box** for append-only case storage and live integrity verification.
 - **Deepgram** for Nova-3 speech-to-text and Aura text-to-speech.
 

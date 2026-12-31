@@ -92,9 +92,9 @@ def render_receipt_svg(case: dict[str, Any]) -> str:
 
     y += 4
     add_rule("-")
-    add_line(f"VERIFIED FACTS   : {facts_verified}", size=11, dy=15)
+    add_line(f"QUOTES MATCHED   : {facts_verified}", size=11, dy=15)
     add_line(f"STRUCK UNGROUNDED: {ungrounded}", size=11, color="#991b1b" if ungrounded else "#1c1917", dy=15)
-    add_line(f"PROMPT INJECTION : {'DEFUSED' if injection else 'NONE'}", size=11, dy=15)
+    add_line(f"PROMPT INJECTION : {'FLAGGED' if injection else 'NONE'}", size=11, dy=15)
     add_line(f"APPEALS FILED    : {appeals}", size=11, dy=15)
 
     add_rule("-")
@@ -102,7 +102,10 @@ def render_receipt_svg(case: dict[str, Any]) -> str:
     add_line(f"BOX FILE ID : {box_file_id}", size=10, dy=14)
     add_line(f"SHA-256     : {sha_prefix}", size=10, dy=14)
     add_line(f"RESET LATENCY: {restore_label}", size=10, dy=14)
-    add_line("ENV SECRETS : 0  (ZERO-TRUST VERIFIED)", size=10, weight="700", color="#166534", dy=16)
+    env_secrets = telemetry.get("env_secret_count")
+    secrets_label = "NOT RECORDED" if env_secrets is None else str(int(env_secrets))
+    secrets_color = "#57534e" if env_secrets is None else ("#991b1b" if int(env_secrets) else "#166534")
+    add_line(f"ENV SECRETS : {secrets_label}", size=10, weight="700", color=secrets_color, dy=16)
 
     # Decorative deterministic barcode strip derived from SHA-256.
     y += 4

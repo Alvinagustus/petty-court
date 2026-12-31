@@ -423,7 +423,10 @@ def test_body_size_limit_middleware_and_client_ip(tmp_path: Path, monkeypatch):
     # fly-client-ip takes precedence.
     assert clerk_mod._client_ip(FakeReq({"fly-client-ip": "93.184.216.34", "x-forwarded-for": "1.1.1.1"}, "127.0.0.1")) == "93.184.216.34"
     # When peer is loopback/private, pick rightmost non-private XFF (ignores spoofed leftmost).
-    assert clerk_mod._client_ip(FakeReq({"x-forwarded-for": "1.2.3.4, 93.184.216.77, 10.0.0.2"}, "127.0.0.1")) == "93.184.216.77"
+    live_chain = "34.237.144.53, 169.155.48.226, 172.16.32.42"
+    assert clerk_mod._client_ip(FakeReq({"x-forwarded-for": f"93.184.216.77, {live_chain}"}, "10.0.0.2")) == "93.184.216.77"
+    # A value the visitor prepends is ignored.
+    assert clerk_mod._client_ip(FakeReq({"x-forwarded-for": f"1.2.3.4, 93.184.216.77, {live_chain}"}, "10.0.0.2")) == "93.184.216.77"
     # When peer is public, ignore spoofable XFF.
     assert clerk_mod._client_ip(FakeReq({"x-forwarded-for": "1.2.3.4"}, "93.184.216.99")) == "93.184.216.99"
 

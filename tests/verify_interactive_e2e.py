@@ -226,8 +226,8 @@ def run() -> int:
         else:
             ok(f"Wiretap WAKE real ms: {wt_wake}")
 
-        if "v15" not in wt_ckpt.lower():
-            fail(f"Wiretap CHECKPOINT expected v15, got: {wt_ckpt!r}")
+        if not re.fullmatch(r"v\d+", wt_ckpt.strip().lower()):
+            fail(f"Wiretap CHECKPOINT expected a version such as v15, got: {wt_ckpt!r}")
         else:
             ok(f"Wiretap CHECKPOINT: {wt_ckpt}")
 

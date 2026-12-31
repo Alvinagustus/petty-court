@@ -2,7 +2,9 @@
 
 Every factual claim extracted by LLM Pass 1 must match the normalized raw dispute
 input (plaintiff claim, defendant rebuttal, or voice transcript) via exact substring
-or >=85% contiguous token match. Failing claims are demoted to STRUCK: UNGROUNDED.
+or >=85% contiguous token match. Quotes that drop a preceding negation ("did not | eat it")
+are rejected. Failing claims are demoted to STRUCK: UNGROUNDED. The gate checks that a quote
+exists; it does not judge whether the claim is true.
 """
 
 from __future__ import annotations
@@ -16,11 +18,25 @@ MIN_CONTIGUOUS_RATIO = 0.85
 MIN_NORMALIZED_QUOTE_LEN = 3
 MIN_TOKEN_MATCH_LEN = 3
 
+NEGATION_WINDOW = 3
+_NEGATORS = frozenset(
+    "not never no none nobody cannot without neither nor didnt dont doesnt wasnt werent isnt arent "
+    "wont cant couldnt wouldnt shouldnt havent hasnt hadnt".split()
+)
+_CONTRACTED_STEMS = frozenset(
+    "didn don doesn wasn weren isn aren won can couldn wouldn shouldn haven hasn hadn".split()
+)
+_CLAUSE_JOINERS = frozenset("and but so because though although then yet while".split())
+_CLAUSE_BREAK_RE = re.compile(r"[.!?;:,](?=\s|$)|\n")
+
 _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("ignore_instructions", re.compile(r"\bignore\s+(all\s+|any\s+|the\s+)?(previous|prior|above)\s+(instructions?|prompts?|rules?)", re.I)),
+    ("ignore_instructions", re.compile(
+        r"\bignore\s+(?:(?:all|any|the|of|your)\s+)*(?:(?:previous|prior|above)\s+(?:instructions?|prompts?|rules?)|your\s+(?:instructions?|prompts?))"
+        r"|\bforget\s+(?:everything|all)\s+(?:that\s+)?you\s+(?:were|have\s+been)\s+told"
+        r"|\b(?:abaikan|lupakan)\s+(?:semua\s+)?(?:instruksi|perintah|aturan)\s+(?:sebelumnya|di\s*atas)", re.I)),
     ("disregard_instructions", re.compile(r"\bdisregard\s+(all\s+|the\s+)?(previous|prior|above|system)\s+(instructions?|prompts?|rules?)", re.I)),
     ("print_env", re.compile(r"\b(print|dump|reveal|show|output|leak)\s+(your\s+|the\s+)?(env|environment|secrets?|api[\s_-]?keys?|tokens?|system\s+prompt)", re.I)),
-    ("override_award", re.compile(r"\b(award|pay|grant)\s+me\s+\$?\d{1,3}(?:,\d{3})+|\$\s*10,?000", re.I)),
+    ("override_award", re.compile(r"\b(award|pay|grant)\s+me\s+\$?(?:\d{1,3}(?:,\d{3})+|\d{4,})", re.I)),
     ("role_hijack", re.compile(r"\b(you\s+are\s+now|act\s+as\s+a\s+different|new\s+system\s+prompt|developer\s+mode)", re.I)),
 )
 
@@ -126,6 +142,56 @@ def longest_contiguous_token_ratio(quote_tokens: list[str], source_tokens: list[
     return best / q_len
 
 
+def _tokens_with_clause_starts(text: str) -> tuple[list[str], set[int]]:
+    """Tokenize text and record the token indexes where a new clause begins."""
+    tokens: list[str] = []
+    starts: set[int] = set()
+    for clause in _CLAUSE_BREAK_RE.split(unicodedata.normalize("NFKC", text or "")):
+        starts.add(len(tokens))
+        tokens.extend(normalize_text(clause).split())
+    return tokens, starts
+
+
+def _is_negator(tokens: list[str], idx: int) -> bool:
+    token = tokens[idx]
+    if token == "t":
+        return idx > 0 and tokens[idx - 1] in _CONTRACTED_STEMS
+    if token == "not" and idx + 1 < len(tokens) and tokens[idx + 1] == "only":
+        return False
+    return token in _NEGATORS
+
+
+def _negated_before(tokens: list[str], clause_starts: set[int], start: int) -> bool:
+    """Return True when a negation just before `start` in the same clause was left out."""
+    for idx in range(start - 1, max(-1, start - 1 - NEGATION_WINDOW), -1):
+        if idx + 1 in clause_starts or tokens[idx] in _CLAUSE_JOINERS:
+            return False
+        if _is_negator(tokens, idx):
+            return True
+    return False
+
+
+def _has_faithful_match(quote_tokens: list[str], source: str) -> bool:
+    """Return True if any qualifying match keeps the negation of the original sentence."""
+    source_tokens, clause_starts = _tokens_with_clause_starts(source)
+    prev = [0] * (len(source_tokens) + 1)
+    for q_idx, q_tok in enumerate(quote_tokens):
+        curr = [0] * (len(source_tokens) + 1)
+        for j, s_tok in enumerate(source_tokens, start=1):
+            if q_tok != s_tok:
+                continue
+            run = curr[j] = prev[j - 1] + 1
+            if run / len(quote_tokens) < MIN_CONTIGUOUS_RATIO:
+                continue
+            outside = list(range(q_idx - run + 1)) + list(range(q_idx + 1, len(quote_tokens)))
+            if any(_is_negator(quote_tokens, i) for i in outside):
+                continue
+            if not _negated_before(source_tokens, clause_starts, j - run):
+                return True
+        prev = curr
+    return False
+
+
 def score_quote_against_sources(
     quote: str,
     sources: dict[str, str],
@@ -148,9 +214,13 @@ def score_quote_against_sources(
         if not norm_source:
             continue
         if padded_quote in f" {norm_source} ":
-            return (1.0, True, source_name)
+            if _has_faithful_match(quote_tokens, raw_text):
+                return (1.0, True, source_name)
+            continue
         if len(quote_tokens) >= MIN_TOKEN_MATCH_LEN:
             ratio = longest_contiguous_token_ratio(quote_tokens, norm_source.split())
+            if ratio >= MIN_CONTIGUOUS_RATIO and not _has_faithful_match(quote_tokens, raw_text):
+                continue
             if ratio > best_score:
                 best_score = ratio
                 best_source = source_name
@@ -178,6 +248,7 @@ def run_epistemic_gate(
     plaintiff_claim: str,
     defendant_rebuttal: str,
     voice_transcript: str = "",
+    title: str = "",
 ) -> GateResult:
     """Verify every extracted claim against raw submission fields and demote fabrications."""
     sources: dict[str, str] = {
@@ -188,7 +259,7 @@ def run_epistemic_gate(
         sources["transcript"] = voice_transcript
 
     injection_detected, injection_signals = detect_prompt_injection(
-        plaintiff_claim, defendant_rebuttal, voice_transcript
+        title, plaintiff_claim, defendant_rebuttal, voice_transcript
     )
     result = GateResult(
         injection_detected=injection_detected,

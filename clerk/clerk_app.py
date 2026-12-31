@@ -11,6 +11,7 @@ import asyncio
 import base64
 import ipaddress
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -27,11 +28,15 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from .background import stream_detached, wait_for_running
 from .bailiff_client import BailiffClient
+from .chambers_gate import ChambersGate
 from .db import CourtDB
 from .exhibits import EXHIBITS_BY_SLUG, QUICK_EXHIBITS
 from .outbox_worker import outbox_loop
 from .receipt_svg import render_receipt_svg
+
+logger = logging.getLogger("petty_court.clerk")
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
@@ -52,6 +57,9 @@ AUDIO_MIME_TO_EXT = {
 }
 ALLOWED_AUDIO_MIMES = set(AUDIO_MIME_TO_EXT.keys())
 DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+# Sprites URLs append two public proxy hops after the visitor in X-Forwarded-For.
+TRUSTED_PROXY_HOPS = 2
+CHAMBERS_LOST = "The court lost contact with chambers. Please file again."
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 APPEAL_PATH_RE = re.compile(r"^/api/cases/[^/]+/appeal$")
 
@@ -74,6 +82,18 @@ def _get_bailiff_lock() -> asyncio.Lock:
         lock = asyncio.Lock()
         _bailiff_locks[loop] = lock
     return lock
+
+
+_chambers_gates: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, ChambersGate] = weakref.WeakKeyDictionary()
+
+
+def _get_chambers_gate() -> ChambersGate:
+    loop = asyncio.get_running_loop()
+    gate = _chambers_gates.get(loop)
+    if gate is None:
+        gate = ChambersGate()
+        _chambers_gates[loop] = gate
+    return gate
 
 
 class _PayloadTooLargeError(Exception):
@@ -204,9 +224,9 @@ def _client_ip(request: Request) -> str:
         xff = request.headers.get("x-forwarded-for") or ""
         if xff:
             candidates = [part.strip() for part in xff.split(",") if part.strip()]
-            for candidate in reversed(candidates):
-                if not _is_private_or_loopback(candidate):
-                    return candidate
+            public = [c for c in candidates if not _is_private_or_loopback(c)]
+            if public:
+                return public[max(0, len(public) - 1 - TRUSTED_PROXY_HOPS)]
     return peer_host or "unknown"
 
 
@@ -327,6 +347,7 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        await wait_for_running()
         stop_event.set()
         worker.cancel()
         try:
@@ -439,7 +460,8 @@ async def file_case(request: Request) -> StreamingResponse:
                         return
                     yield _sse(kind, evt)
             except Exception as exc:
-                yield _sse("error", {"stage": "bailiff_stream", "message": str(exc)[:240]})
+                logger.warning("Judge stream failed for %s: %s", case_id, exc)
+                yield _sse("error", {"stage": "bailiff_stream", "message": CHAMBERS_LOST})
                 return
 
             if not completed:
@@ -518,13 +540,14 @@ async def file_case(request: Request) -> StreamingResponse:
             yield _sse("complete", client_complete)
 
             # Trigger post-commit golden-checkpoint restore and emit real measured latency.
-            restore_res = await bailiff.restore_and_measure(golden_id=golden_id, old_boot_id=wake_boot_id)
+            async with _get_chambers_gate().reset():
+                restore_res = await bailiff.restore_and_measure(golden_id=golden_id, old_boot_id=wake_boot_id)
             if restore_res.get("ok") and restore_res.get("ms") is not None:
                 get_db().update_case_restore_ms(case_id, int(restore_res["ms"]))
             yield _sse("scratch_restore", restore_res)
 
     return StreamingResponse(
-        event_stream(),
+        stream_detached(event_stream()),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -589,7 +612,8 @@ async def appeal_case(case_id: str, request: Request) -> StreamingResponse:
                         return
                     yield _sse(kind, evt)
             except Exception as exc:
-                yield _sse("error", {"stage": "bailiff_appeal", "message": str(exc)[:240]})
+                logger.warning("Appeal stream failed for %s: %s", case_id, exc)
+                yield _sse("error", {"stage": "bailiff_appeal", "message": CHAMBERS_LOST})
                 return
 
             if not completed:
@@ -626,11 +650,12 @@ async def appeal_case(case_id: str, request: Request) -> StreamingResponse:
                 get_db().enqueue_box_outbox(case_id, appeal_number, pending_files, completed.get("box_folder_id"))
 
             yield _sse("complete", completed)
-            restore_res = await bailiff.restore_and_measure(golden_id=golden_id, old_boot_id=wake_boot_id)
+            async with _get_chambers_gate().reset():
+                restore_res = await bailiff.restore_and_measure(golden_id=golden_id, old_boot_id=wake_boot_id)
             yield _sse("scratch_restore", restore_res)
 
     return StreamingResponse(
-        event_stream(),
+        stream_detached(event_stream()),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -655,9 +680,14 @@ async def verify_case(case_id: str) -> JSONResponse:
             },
         )
     try:
-        live = await bailiff.verify_box_file(str(box_file_id))
+        async with _get_chambers_gate().read():
+            live = await bailiff.verify_box_file(str(box_file_id))
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Archive verification unavailable: {str(exc)[:200]}") from exc
+        logger.warning("Verification failed for %s: %s", case_id, exc)
+        raise HTTPException(
+            status_code=502,
+            detail="Box could not be reached for this check. Try again in a moment.",
+        ) from exc
 
     local_sha256 = str(record["local_sha256"])
     box_sha256 = str(live["box_sha256"])

@@ -11,6 +11,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import re
 import subprocess
 import time
@@ -37,7 +38,9 @@ from .connectors import (
     load_golden_checkpoint_id,
 )
 from .deepgram_client import DeepgramClient
-from .nebius_judge import NebiusJudge
+from .nebius_judge import JUDGE_UNAVAILABLE, NebiusJudge
+
+logger = logging.getLogger("petty_court.bailiff")
 
 app = FastAPI(title="PETTY COURT Bailiff", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -101,11 +104,11 @@ def _build_ruling_markdown(
         ruling["ruling_summary"],
         "",
         "## Epistemic Gate Audit",
-        f"- Verified facts: {gate_dict['facts_verified']}",
+        f"- Facts with a matching quote: {gate_dict['facts_verified']}",
         f"- Hearsay items: {gate_dict['hearsay_count']}",
         f"- Hyperbole items: {gate_dict['hyperbole_count']}",
         f"- Struck ungrounded: {gate_dict['ungrounded_demoted']}",
-        f"- Prompt injection detected: {gate_dict['injection_detected']}",
+        f"- Prompt injection flagged: {gate_dict['injection_detected']}",
         "",
         "## Original Filings",
         f"**Plaintiff**: {plaintiff_claim}",
@@ -278,7 +281,8 @@ async def _judge_events(case_id: str, body: JudgeRequest) -> AsyncIterator[bytes
                 voice_transcript=transcript,
             )
         except Exception as exc:
-            yield _ndjson("error", {"stage": "llm_audit", "message": str(exc)[:240]})
+            logger.warning("Adjudication failed for %s: %s", case_id, exc)
+            yield _ndjson("error", {"stage": "llm_audit", "message": JUDGE_UNAVAILABLE})
             return
 
         gate_dict = gate_result.to_dict()
@@ -471,7 +475,8 @@ async def _appeal_events(case_id: str, body: AppealRequest) -> AsyncIterator[byt
                 defendant_rebuttal=body.rebuttal_text,
             )
         except Exception as exc:
-            yield _ndjson("error", {"stage": "llm_audit", "message": str(exc)[:240]})
+            logger.warning("Adjudication failed for %s: %s", case_id, exc)
+            yield _ndjson("error", {"stage": "llm_audit", "message": JUDGE_UNAVAILABLE})
             return
 
         gate_dict = gate_result.to_dict()

@@ -95,15 +95,28 @@ class BailiffClient:
         raise RuntimeError(f"Bailiff stream failed: {last_exc}")
 
     async def verify_box_file(self, box_file_id: str) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=40.0, transport=self._transport) as client:
-            resp = await client.post(
-                f"{self.base_url}/internal/verify",
-                json={"box_file_id": box_file_id},
-                headers=self._headers(),
-            )
-        if resp.status_code != 200:
-            raise RuntimeError(f"Verify HTTP {resp.status_code}: {resp.text[:240]}")
-        return resp.json()
+        """Read back a Box file, retrying while the chambers Sprite itself is unreachable."""
+        for attempt in range(4):
+            last_try = attempt == 3
+            try:
+                async with httpx.AsyncClient(timeout=40.0, transport=self._transport) as client:
+                    resp = await client.post(
+                        f"{self.base_url}/internal/verify",
+                        json={"box_file_id": box_file_id},
+                        headers=self._headers(),
+                    )
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError, httpx.RemoteProtocolError):
+                if last_try:
+                    raise
+            else:
+                if resp.status_code == 200:
+                    return resp.json()
+                # Chambers answers in JSON; an HTML 5xx comes from the proxy while the Sprite is down.
+                from_proxy = "json" not in resp.headers.get("content-type", "")
+                if last_try or resp.status_code not in (502, 503, 504) or not from_proxy:
+                    raise RuntimeError(f"Verify HTTP {resp.status_code}: {resp.text[:240]}")
+            await asyncio.sleep(1.0 + attempt)
+        raise RuntimeError("Verify attempts exhausted")
 
     async def box_commit(
         self,
@@ -142,11 +155,16 @@ class BailiffClient:
         started = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=10.0, transport=self._transport) as client:
-                resp = await client.post(
-                    f"{self.base_url}/internal/restore",
-                    json={"golden_id": golden_id} if golden_id else {},
-                    headers=self._headers(),
-                )
+                while True:
+                    resp = await client.post(
+                        f"{self.base_url}/internal/restore",
+                        json={"golden_id": golden_id} if golden_id else {},
+                        headers=self._headers(),
+                    )
+                    # 409 means chambers is still finishing another request.
+                    if resp.status_code != 409 or time.monotonic() - started > max_wait_s / 2:
+                        break
+                    await asyncio.sleep(0.5)
             if resp.status_code not in (200, 202):
                 return {
                     "ok": False,
