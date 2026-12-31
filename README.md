@@ -1,6 +1,6 @@
 # Petty Court
 
-Petty Court turns minor disagreements into public-access TV courtroom rulings. Submit a dispute by text or a 15-second voice rant, watch the judge verify every claim against your words, hear the verdict read aloud, and download a dot-matrix thermal receipt. Every case is saved to an append-only Box archive, and the private judge VM resets to a clean checkpoint after each ruling.
+Petty Court turns minor disagreements into formal small-claims courtroom rulings. Submit a dispute by text or a 15-second voice rant, watch the judge verify every claim against your words, hear the verdict read aloud, and download a dot-matrix thermal receipt. Every case is saved to an append-only Box archive, and the private judge VM resets to a clean checkpoint after each ruling.
 
 Built for Fly.io Hack-mas 2026 on **Fly.io Sprites**, **Box**, and **Deepgram**.
 
@@ -9,7 +9,7 @@ Built for Fly.io Hack-mas 2026 on **Fly.io Sprites**, **Box**, and **Deepgram**.
 
 ## What it does
 
-- Accepts claims through a 1998 Channel 47 courtroom web interface or three one-click Quick-File Exhibits, including a prompt-injection test (**Exhibit A: Emergency Ramen**).
+- Accepts claims through a zero-login courtroom web interface or three one-click quick exhibits, including a prompt-injection test (**Roommate Ate My Emergency Ramen**).
 - Records optional browser voice rants up to 15 seconds and transcribes them with **Deepgram Nova-3**.
 - Streams live courtroom progress from intake to final filing over server-sent events.
 - Checks every factual claim in the draft ruling against the submitted text with a deterministic Python check. Unsupported quotes are marked `STRUCK: UNGROUNDED`. The same step catches prompt-injection attempts and clamps inflated dollar amounts.
