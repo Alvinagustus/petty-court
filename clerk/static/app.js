@@ -124,6 +124,7 @@
     verdictPlaintiff: $('verdict-plaintiff'),
     verdictDefendant: $('verdict-defendant'),
     verdictTranscriptWrap: $('verdict-transcript-wrap'),
+    verdictRantAudio: $('verdict-rant-audio'),
     verdictTranscript: $('verdict-transcript'),
     evCountStruck: $('ev-count-struck'),
     evidenceList: $('evidence-list'),
@@ -772,11 +773,23 @@
 
     els.verdictPlaintiff.textContent = caseObj.plaintiff_claim || '--';
     els.verdictDefendant.textContent = caseObj.defendant_rebuttal || '--';
-    if (caseObj.voice_transcript) {
+    const hasTranscript = Boolean(caseObj.voice_transcript);
+    const hasVoiceAudio = caseObj.has_voice_audio === true;
+    if (hasVoiceAudio && caseObj.case_id) {
+      els.verdictRantAudio.src = `/api/cases/${encodeURIComponent(caseObj.case_id)}/voice-rant`;
+      els.verdictRantAudio.hidden = false;
+    } else {
+      els.verdictRantAudio.hidden = true;
+      els.verdictRantAudio.removeAttribute('src');
+    }
+    if (hasTranscript || hasVoiceAudio) {
       els.verdictTranscriptWrap.hidden = false;
-      els.verdictTranscript.textContent = caseObj.voice_transcript;
+      els.verdictTranscript.textContent = hasTranscript ? caseObj.voice_transcript : '';
+      els.verdictTranscript.hidden = !hasTranscript;
     } else {
       els.verdictTranscriptWrap.hidden = true;
+      els.verdictTranscript.textContent = '--';
+      els.verdictTranscript.hidden = false;
     }
 
     const struckCount = (caseObj.ungrounded_demoted ?? 0) + (caseObj.hearsay_count ?? caseObj.hearsay_struck ?? 0);

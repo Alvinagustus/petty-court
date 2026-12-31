@@ -547,3 +547,171 @@ def test_restore_and_measure_uses_provided_old_boot_id(tmp_path: Path):
     assert res["old_boot_id"] == "boot-from-wake"
     assert res["new_boot_id"] == "boot-after"
     assert health_calls == 1
+
+
+def test_voice_rant_upload_playback_validation_and_migration(tmp_path: Path, monkeypatch):
+    import json
+    import sqlite3
+    from fastapi.testclient import TestClient
+    import clerk.clerk_app as clerk_mod
+
+    # Simulate legacy DB lacking voice_audio_path and voice_audio_mime columns.
+    legacy_db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(legacy_db_path))
+    conn.execute(
+        """
+        CREATE TABLE cases (
+            case_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            exhibit_slug TEXT,
+            plaintiff_claim TEXT NOT NULL,
+            defendant_rebuttal TEXT NOT NULL,
+            voice_transcript TEXT,
+            verdict TEXT NOT NULL,
+            penalty TEXT NOT NULL,
+            ruling_summary TEXT NOT NULL,
+            spoken_verdict TEXT NOT NULL DEFAULT '',
+            evidence_json TEXT NOT NULL,
+            facts_verified INTEGER NOT NULL DEFAULT 0,
+            hearsay_count INTEGER NOT NULL DEFAULT 0,
+            hyperbole_count INTEGER NOT NULL DEFAULT 0,
+            ungrounded_demoted INTEGER NOT NULL DEFAULT 0,
+            injection_detected INTEGER NOT NULL DEFAULT 0,
+            box_folder_id TEXT,
+            box_file_id TEXT,
+            box_etag TEXT,
+            box_sha1 TEXT,
+            local_sha256 TEXT NOT NULL,
+            box_status TEXT NOT NULL,
+            tts_status TEXT NOT NULL,
+            tts_http_status INTEGER,
+            audio_path TEXT,
+            telemetry_json TEXT NOT NULL,
+            appeal_count INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO cases VALUES (
+            'PC-LEGACY-1', 'Legacy Case', NULL, 'Old claim', 'Old rebuttal', NULL,
+            'GUILTY', 'Buy tea.', 'Ruling stands.', '', '[]', 1, 0, 0, 0, 0,
+            '1', '2', '0', 's', ?, 'COMMITTED', 'BROWSER_FALLBACK', NULL, NULL,
+            '{}', 0, '2026-01-01T00:00:00+00:00'
+        )
+        """,
+        ("a" * 64,),
+    )
+    conn.commit()
+    conn.close()
+
+    test_db = CourtDB(legacy_db_path)
+    legacy_row = test_db.get_case("PC-LEGACY-1")
+    assert legacy_row is not None
+    assert legacy_row["title"] == "Legacy Case"
+    assert legacy_row["has_voice_audio"] is False
+
+    audio_dir = tmp_path / "audio"
+    monkeypatch.setattr(clerk_mod, "db", test_db)
+    monkeypatch.setattr(clerk_mod, "AUDIO_DIR", audio_dir)
+
+    class StubBailiff:
+        async def stream_ndjson(self, path, payload, timeout_s=120.0):
+            yield {"event": "wake", "env_secret_count": 0, "boot_id": "b1"}
+            yield {"event": "checkpoint", "golden_checkpoint_id": "v2"}
+            yield {
+                "event": "complete",
+                "verdict": "GUILTY",
+                "penalty": "Replace the mug.",
+                "ruling_summary": "Audio evidence confirmed the crack.",
+                "spoken_verdict": "Guilty.",
+                "voice_transcript": "He cracked my favorite mug.",
+                "evidence": [],
+                "facts_verified": 1,
+                "hearsay_count": 0,
+                "hyperbole_count": 0,
+                "ungrounded_demoted": 0,
+                "injection_detected": False,
+                "box_status": "COMMITTED",
+                "box_folder_id": "10",
+                "box_file_id": "222",
+                "box_etag": "0",
+                "box_sha1": "abc",
+                "local_sha256": "e" * 64,
+                "tts_status": "BROWSER_FALLBACK",
+                "tts_http_status": 503,
+                "audio_b64": "",
+                "timings": {},
+            }
+
+        async def restore_and_measure(self, golden_id=None, old_boot_id=None):
+            return {"ok": True, "status": "RESTORED", "ms": 42}
+
+    monkeypatch.setattr(clerk_mod, "bailiff", StubBailiff())
+
+    rant_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 32
+    with TestClient(clerk_mod.app) as client:
+        # Legacy case with no voice rant returns 404.
+        assert client.get("/api/cases/PC-LEGACY-1/voice-rant").status_code == 404
+        # Invalid case_id returns 400.
+        assert client.get("/api/cases/bad$id/voice-rant").status_code == 400
+        # Missing case returns 404.
+        assert client.get("/api/cases/PC-DOES-NOT-EXIST/voice-rant").status_code == 404
+
+        resp = client.post(
+            "/api/cases",
+            data={
+                "title": "Cracked Mug Rant",
+                "plaintiff_claim": "Defendant cracked my mug.",
+                "defendant_rebuttal": "It slipped.",
+            },
+            files={"audio": ("rant.wav", rant_bytes, "audio/wav")},
+        )
+        assert resp.status_code == 200
+
+        complete_payload = None
+        current_event = None
+        for line in resp.text.splitlines():
+            if line.startswith("event:"):
+                current_event = line.split(":", 1)[1].strip()
+            elif line.startswith("data:") and current_event == "complete":
+                complete_payload = json.loads(line.split(":", 1)[1].strip())
+        assert complete_payload is not None
+        assert complete_payload["has_voice_audio"] is True
+
+        cid = complete_payload["case_id"]
+        assert (audio_dir / f"{cid}-rant.wav").is_file()
+
+        detail = client.get(f"/api/cases/{cid}").json()
+        assert detail["has_voice_audio"] is True
+
+        rant_resp = client.get(f"/api/cases/{cid}/voice-rant")
+        assert rant_resp.status_code == 200
+        assert rant_resp.content == rant_bytes
+        assert rant_resp.headers["content-type"].startswith("audio/wav")
+
+        # UI contains the rant player element.
+        assert 'id="verdict-rant-audio"' in client.get("/").text
+
+    # Path containment blocks escape outside AUDIO_DIR.
+    outside = tmp_path / "escape-rant.webm"
+    outside.write_bytes(b"secret-rant")
+    test_db.save_case({
+        "case_id": "PC-RANT-ESC",
+        "title": "Escape Rant",
+        "plaintiff_claim": "p",
+        "defendant_rebuttal": "d",
+        "verdict": "DISMISSED",
+        "penalty": "none",
+        "ruling_summary": "r",
+        "evidence": [],
+        "local_sha256": "a" * 64,
+        "box_status": "COMMITTED",
+        "tts_status": "BROWSER_FALLBACK",
+        "voice_audio_path": str(outside),
+        "voice_audio_mime": "audio/webm",
+        "telemetry": {},
+    })
+    with TestClient(clerk_mod.app) as client:
+        assert client.get("/api/cases/PC-RANT-ESC/voice-rant").status_code == 404

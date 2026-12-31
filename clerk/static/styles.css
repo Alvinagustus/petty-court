@@ -1040,6 +1040,12 @@ textarea:focus {
   grid-column: span 2;
 }
 
+.rant-audio-player {
+  width: 100%;
+  height: 36px;
+  margin: 6px 0 10px;
+}
+
 .filing-body {
   margin: 4px 0 0;
   font-size: 13.5px;

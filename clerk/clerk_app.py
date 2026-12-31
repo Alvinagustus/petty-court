@@ -41,7 +41,16 @@ MAX_CLAIM_CHARS = 1000
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
 MAX_CASE_BODY_BYTES = 6 * 1024 * 1024
 MAX_APPEAL_BODY_BYTES = 64 * 1024
-ALLOWED_AUDIO_MIMES = {"audio/webm", "audio/ogg", "audio/mpeg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/mp3"}
+AUDIO_MIME_TO_EXT = {
+    "audio/webm": "webm",
+    "audio/ogg": "ogg",
+    "audio/mpeg": "mp3",
+    "audio/mp4": "mp4",
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/mp3": "mp3",
+}
+ALLOWED_AUDIO_MIMES = set(AUDIO_MIME_TO_EXT.keys())
 DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 APPEAL_PATH_RE = re.compile(r"^/api/cases/[^/]+/appeal$")
@@ -219,6 +228,22 @@ def _save_audio_mp3(case_id: str, audio_b64: str) -> str | None:
     target = AUDIO_DIR / f"{case_id}.mp3"
     target.write_bytes(raw)
     return str(target)
+
+
+def _save_voice_rant(case_id: str, audio_b64: str | None, audio_mime: str) -> tuple[str | None, str | None]:
+    if not audio_b64:
+        return None, None
+    norm_mime = (audio_mime or "audio/webm").split(";")[0].strip().lower()
+    ext = AUDIO_MIME_TO_EXT.get(norm_mime)
+    if not ext or not SAFE_ID_RE.fullmatch(case_id):
+        return None, None
+    AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    raw = base64.b64decode(audio_b64)
+    target = (AUDIO_DIR / f"{case_id}-rant.{ext}").resolve()
+    if not target.is_relative_to(AUDIO_DIR.resolve()):
+        raise ValueError("Resolved voice rant path escapes AUDIO_DIR")
+    target.write_bytes(raw)
+    return str(target), norm_mime
 
 
 def _validate_claim_text(value: Any, label: str) -> str:
@@ -425,6 +450,11 @@ async def file_case(request: Request) -> StreamingResponse:
             audio_b64 = completed.pop("audio_b64", "")
             pending_files = completed.pop("pending_files", [])
             audio_path = _save_audio_mp3(case_id, audio_b64) if completed.get("tts_status") == "DEEPGRAM_OK" else None
+            voice_audio_path, voice_audio_mime = _save_voice_rant(
+                case_id,
+                submission["audio_b64"],
+                submission["audio_mime"],
+            )
 
             timings = dict(completed.get("timings") or {})
             timings["wake_ms"] = wake_ms or 0
@@ -455,6 +485,8 @@ async def file_case(request: Request) -> StreamingResponse:
                 "tts_status": completed.get("tts_status", "BROWSER_FALLBACK"),
                 "tts_http_status": completed.get("tts_http_status"),
                 "audio_path": audio_path,
+                "voice_audio_path": voice_audio_path,
+                "voice_audio_mime": voice_audio_mime,
                 "telemetry": {
                     **timings,
                     "golden_checkpoint_id": golden_id or completed.get("golden_checkpoint_id"),
@@ -477,6 +509,8 @@ async def file_case(request: Request) -> StreamingResponse:
                 "appeals": [],
                 "has_audio": audio_path is not None,
                 "audio_url": f"/api/cases/{case_id}/audio.mp3" if audio_path else None,
+                "has_voice_audio": voice_audio_path is not None,
+                "voice_audio_url": f"/api/cases/{case_id}/voice-rant" if voice_audio_path else None,
                 "receipt_url": f"/api/cases/{case_id}/receipt.svg",
                 "verify_url": f"/api/cases/{case_id}/verify",
                 "telemetry": case_row["telemetry"],
@@ -668,3 +702,20 @@ async def get_audio(case_id: str) -> FileResponse:
     if not audio_path.is_relative_to(audio_root) or not audio_path.is_file():
         raise HTTPException(status_code=404, detail="Audio file not found")
     return FileResponse(audio_path, media_type="audio/mpeg")
+
+
+@app.get("/api/cases/{case_id}/voice-rant")
+async def get_voice_rant(case_id: str) -> FileResponse:
+    if not SAFE_ID_RE.fullmatch(case_id):
+        raise HTTPException(status_code=400, detail="Invalid case ID")
+    record = get_db().get_case(case_id)
+    if not record or not record.get("voice_audio_path"):
+        raise HTTPException(status_code=404, detail="Voice rant audio unavailable for this case")
+    rant_path = Path(str(record["voice_audio_path"])).resolve()
+    audio_root = AUDIO_DIR.resolve()
+    if not rant_path.is_relative_to(audio_root) or not rant_path.is_file():
+        raise HTTPException(status_code=404, detail="Voice rant file not found")
+    media_type = str(record.get("voice_audio_mime") or "").strip().lower()
+    if media_type not in ALLOWED_AUDIO_MIMES:
+        media_type = "audio/webm"
+    return FileResponse(rant_path, media_type=media_type)

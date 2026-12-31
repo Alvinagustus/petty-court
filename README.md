@@ -98,12 +98,12 @@ The script performs six steps:
 
 ## Verification
 
-- `51/51` pytest tests pass.
+- `52/52` pytest tests pass.
 - Live HTTP checks and headless Chromium Playwright checks pass against `https://petty-court-b6wzq.sprites.app` with `0` console errors and `0` page errors.
-- **Noisy-environment voice rant E2E (`Deepgram Nova-3`)**: Tested live via browser `Record voice` (`MediaRecorder` -> multipart `/api/cases` -> Deepgram Nova-3 `/v1/listen`, `754 ms`) using spoken audio mixed with 4-stream overlapping cafe chatter, room rumble, and clatter transients at `8.76 dB` active SNR (`16 kHz` mono WAV). Result: `100%` exact word-for-word transcript match (`0%` WER), cited directly in the ruling with live Box SHA-256 verification (`2688812315921`, `Verified match`), Deepgram Aura verdict audio, and `Env secrets: 0`.
-  - Inspect live verifiable case (expand **Submitted claims and transcript**, play verdict audio, or click **Verify Box record**): [https://petty-court-b6wzq.sprites.app/?case=PC-20261231041253-4FF7F9](https://petty-court-b6wzq.sprites.app/?case=PC-20261231041253-4FF7F9)
+- **Noisy-environment voice rant E2E (`Deepgram Nova-3`)**: Tested live via browser `Record voice` (`MediaRecorder` -> multipart `/api/cases` -> Deepgram Nova-3 `/v1/listen`) using spoken audio mixed with 4-stream overlapping cafe chatter, room rumble, and clatter transients at `8.75 dB` active SNR (`16 kHz` mono WAV). Result: `100%` exact word-for-word transcript match (`0%` WER), original noisy recording playable directly above the transcript (`GET /api/cases/PC-20261231043045-06718F/voice-rant`, `audio/webm`), live Box SHA-256 verification (`2688820831094`, `Verified match`), Deepgram Aura verdict audio, and `Env secrets: 0`.
+  - Inspect live verifiable case (expand **Submitted claims and transcript** to play the original noisy cafe recording above the transcript, play the verdict audio, or click **Verify Box record**): [https://petty-court-b6wzq.sprites.app/?case=PC-20261231043045-06718F](https://petty-court-b6wzq.sprites.app/?case=PC-20261231043045-06718F)
 
-![Live noisy-environment voice rant E2E proof showing 100% exact Deepgram Nova-3 transcription at 8.76 dB SNR and live Box SHA-256 Verified match](docs/screenshots/voice-rant-noisy-proof.png)
+![Live noisy-environment voice rant E2E proof showing playable noisy recording above 100% exact Deepgram Nova-3 transcription at 8.75 dB SNR and live Box SHA-256 Verified match](docs/screenshots/voice-rant-noisy-proof.png)
 
 ## Limits
 

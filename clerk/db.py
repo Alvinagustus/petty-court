@@ -70,6 +70,8 @@ class CourtDB:
                     tts_status TEXT NOT NULL,
                     tts_http_status INTEGER,
                     audio_path TEXT,
+                    voice_audio_path TEXT,
+                    voice_audio_mime TEXT,
                     telemetry_json TEXT NOT NULL,
                     appeal_count INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
@@ -114,6 +116,14 @@ class CourtDB:
                 );
                 """
             )
+            existing_cols = {
+                str(row["name"])
+                for row in conn.execute("PRAGMA table_info(cases)").fetchall()
+            }
+            if "voice_audio_path" not in existing_cols:
+                conn.execute("ALTER TABLE cases ADD COLUMN voice_audio_path TEXT")
+            if "voice_audio_mime" not in existing_cols:
+                conn.execute("ALTER TABLE cases ADD COLUMN voice_audio_mime TEXT")
 
     def check_and_record_rate_limit(
         self,
@@ -160,8 +170,9 @@ class CourtDB:
                     evidence_json, facts_verified, hearsay_count, hyperbole_count,
                     ungrounded_demoted, injection_detected, box_folder_id, box_file_id,
                     box_etag, box_sha1, local_sha256, box_status, tts_status,
-                    tts_http_status, audio_path, telemetry_json, appeal_count, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                    tts_http_status, audio_path, voice_audio_path, voice_audio_mime,
+                    telemetry_json, appeal_count, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     data["case_id"],
@@ -189,6 +200,8 @@ class CourtDB:
                     data["tts_status"],
                     data.get("tts_http_status"),
                     data.get("audio_path"),
+                    data.get("voice_audio_path"),
+                    data.get("voice_audio_mime"),
                     json.dumps(data.get("telemetry", {})),
                     data.get("created_at") or _utc_now(),
                 ),
@@ -432,7 +445,7 @@ class CourtDB:
                        facts_verified, ungrounded_demoted, injection_detected,
                        box_folder_id, box_file_id, box_etag, box_sha1, local_sha256,
                        box_status, tts_status, tts_http_status, audio_path,
-                       telemetry_json, appeal_count, created_at
+                       voice_audio_path, telemetry_json, appeal_count, created_at
                 FROM cases ORDER BY created_at DESC LIMIT ?
                 """,
                 (safe_limit,),
@@ -442,6 +455,7 @@ class CourtDB:
             d = dict(row)
             d["injection_detected"] = bool(d["injection_detected"])
             d["has_audio"] = bool(d.pop("audio_path", None))
+            d["has_voice_audio"] = bool(d.pop("voice_audio_path", None))
             d["telemetry"] = json.loads(d.pop("telemetry_json"))
             items.append(d)
         return items
@@ -458,6 +472,7 @@ class CourtDB:
         d = dict(row)
         d["injection_detected"] = bool(d["injection_detected"])
         d["has_audio"] = bool(d.get("audio_path"))
+        d["has_voice_audio"] = bool(d.get("voice_audio_path"))
         d["evidence"] = json.loads(d.pop("evidence_json"))
         d["telemetry"] = json.loads(d.pop("telemetry_json"))
         appeals: list[dict[str, Any]] = []
