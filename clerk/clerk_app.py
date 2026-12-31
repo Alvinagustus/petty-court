@@ -594,12 +594,19 @@ async def appeal_case(case_id: str, request: Request) -> StreamingResponse:
                 yield _sse("error", {"stage": "lookup", "message": "Case not found."})
                 return
             appeal_number = get_db().next_appeal_number(case_id)
+            transcript = str(latest.get("voice_transcript") or "")[:5000]
             payload = {
                 "case_id": case_id,
                 "appeal_number": appeal_number,
                 "box_folder_id": latest.get("box_folder_id"),
                 "original_title": latest["title"],
-                "original_summary": f"{latest['plaintiff_claim']} | Prior ruling: {latest['ruling_summary']}"[:980],
+                "plaintiff_claim": latest["plaintiff_claim"],
+                "defendant_rebuttal": latest.get("defendant_rebuttal") or "",
+                # A voice-only case already uses its transcript as the claim.
+                "voice_transcript": "" if transcript[:1000] == latest["plaintiff_claim"] else transcript,
+                "prior_verdict": latest["verdict"],
+                "prior_penalty": str(latest.get("penalty") or "")[:400],
+                "prior_ruling_summary": str(latest.get("ruling_summary") or "")[:1000],
                 "rebuttal_text": rebuttal,
             }
 

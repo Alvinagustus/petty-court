@@ -12,12 +12,12 @@ Built for Fly.io Hack-mas 2026 on **Fly.io Sprites**, **Box**, and **Deepgram**.
 ## What it does
 
 - Accepts claims through a zero-login courtroom web interface or three one-click quick exhibits, including a prompt-injection test (**Roommate Ate My Emergency Ramen**).
-- Takes voice rants up to 15 seconds and transcribes them with **Deepgram Nova-3**. A recording is enough to file a case on its own. Typing both sides is optional.
+- Records voice rants for up to 15 seconds in the browser and transcribes them with **Deepgram Nova-3**. A recording is enough to file a case on its own. Typing both sides is optional.
 - Streams live courtroom progress from intake to final filing over server-sent events.
-- Extracts claims with supporting quotes, then checks each quote against the submitted text in plain Python before the judge rules. Quotes that do not appear, or that drop a negation ("did not eat" quoted as "eat"), are marked `STRUCK: UNGROUNDED`. The same step flags common prompt-injection phrasing, and flagged cases cannot award four-figure damages.
+- Extracts claims with supporting quotes, then checks each quote against the submitted text in plain Python before the judge rules. A quote must match word for word, ignoring case and punctuation. Quotes that do not appear, are shorter than three words, or drop a nearby negation or denial ("did not eat" quoted as "eat") are marked `STRUCK: UNGROUNDED`. The judge receives only the quotes that pass. The same step flags common prompt-injection phrasing, and a flagged case cannot carry a penalty of 1,000 or more in any currency.
 - Reads the verdict aloud with **Deepgram Aura** (`aura-2-thalia-en`), falling back to browser speech synthesis if audio generation fails.
 - Renders a dot-matrix Thermal Receipt SVG for each ruling.
-- Archives every case to an append-only **Box** folder (`exhibit.json`, `verdict.json`, `ruling.md`, and the original voice recording if there is one). You can file a one-click append-only appeal (`appeal_v2.json`) and check every file in the case against Box through `/api/cases/{id}/verify`.
+- Archives every case to an append-only **Box** folder (`exhibit.json`, `verdict.json`, `ruling.md`, and the original voice recording if there is one). You can file an append-only appeal (`appeal_v2.json`), which is weighed against both original statements, and check every file in the case against Box through `/api/cases/{id}/verify`.
 - Resets the private chambers VM to its clean golden checkpoint after each case commits, clearing temporary files and rotating its boot ID.
 
 ## How the two Sprites work
@@ -35,12 +35,12 @@ flowchart LR
 ```
 
 - `petty-court` serves the public web UI, stores the local SQLite docket, caches verdict audio, and tracks pending Box uploads. It holds `0` provider secrets and `0` Sprites Connector grants.
-- `petty-bailiff` runs as private chambers behind a shared `X-Court-Seal` header (checked with `hmac.compare_digest` from `/home/sprite/.court_seal`). It is the only Sprite granted access to the keyless Sprites Connectors.
+- `petty-bailiff` runs as private chambers. Its URL is reachable, but every request needs a shared `X-Court-Seal` header (checked with `hmac.compare_digest` from `/home/sprite/.court_seal`). It is the only Sprite granted access to the keyless Sprites Connectors.
 
 ## Why Sprites Connectors, Box, and Deepgram matter
 
 - **Fly.io Sprites Connectors.** Neither Sprite stores API keys in environment variables. Connectors inject credentials at the host gateway, scoped exclusively to `petty-bailiff`. Application code never sends upstream `Authorization` headers.
-- **Golden-checkpoint reset.** After a case commits to SQLite on `petty-court`, `petty-bailiff` restores its golden checkpoint. This takes about 4 to 10 seconds, wipes `/home/sprite/app/scratch` and rotates the `boot_id` UUID so no case can leak state into the next one.
+- **Golden-checkpoint reset.** After a case commits to SQLite on `petty-court`, `petty-bailiff` restores its golden checkpoint. This takes about 4 to 10 seconds, wipes `/home/sprite/app/scratch` and rotates the `boot_id` UUID so the next case starts from a clean disk.
 - **Box append-only archive.** `bailiff/box_client.py` contains `0` delete calls. The app never deletes or overwrites a case file. `/api/cases/{id}/verify` downloads every file in the case from Box, including appeals and the voice recording, and compares each SHA-256 hash with the one stored on `petty-court`.
 - **Deepgram voice pipeline.** Nova-3 transcribes spoken rants directly into text claims, and Aura turns the final written verdict into deadpan spoken audio.
 
@@ -100,7 +100,7 @@ The script performs six steps:
 
 ## Verification
 
-- `99/99` pytest tests pass.
+- `123/123` pytest tests pass.
 - Live HTTP checks and headless Chromium Playwright checks pass against `https://petty-court-b6wzq.sprites.app` with `0` console errors and `0` page errors.
 - **Noisy-environment voice rant E2E (`Deepgram Nova-3`)**: Tested live via browser `Record voice` (`MediaRecorder` -> multipart `/api/cases` -> Deepgram Nova-3 `/v1/listen`) using spoken audio mixed with 4-stream overlapping cafe chatter, room rumble, and clatter transients at `8.75 dB` active SNR (`16 kHz` mono WAV). Result: `100%` exact word-for-word transcript match (`0%` WER), original noisy recording playable directly above the transcript (`GET /api/cases/PC-20261231043045-06718F/voice-rant`, `audio/webm`), live Box SHA-256 verification (`2688820831094`, `Verified match`), Deepgram Aura verdict audio, and `Env secrets: 0`.
   - Inspect live verifiable case (expand **Submitted claims and transcript** to play the original noisy cafe recording above the transcript, play the verdict audio, or click **Verify Box record**): [https://petty-court-b6wzq.sprites.app/?case=PC-20261231043045-06718F](https://petty-court-b6wzq.sprites.app/?case=PC-20261231043045-06718F)
@@ -109,13 +109,17 @@ The script performs six steps:
 
 ## Limits
 
-- The quote check confirms that a quote exists in the filing. It does not prove the claim is true, and it does not check the wording of the final ruling.
+- Every filing is public and permanent, including its text, voice recording, and appeals. The app has no way to remove a case, so leave out private details.
+- The quote check confirms that a quote exists in the filing. It does not prove the claim is true, and it does not check the one-line summary shown above a quote or the wording of the final ruling.
+- Dropped negations and denials are recognised in English and Indonesian only, from a fixed word list. Text in other languages is matched word for word without that check.
+- The first seven appeals on the live docket, filed on December 31, 2026, quote the earlier ruling as if the plaintiff had said it. Those records are kept as filed.
 - Prompt-injection flags come from a fixed set of patterns, so unusual phrasing can go unflagged. Isolation does not depend on them: the judge model has no tools and never receives credentials.
 - The live demo runs on one `petty-court` SQLite database and one `petty-bailiff` Sprite protected by an in-process async lock. Concurrent rulings run one at a time.
 - Cases filed before per-file hashes were stored can only check their verdict and appeals, and their voice recordings are not in Box.
-- Voice uploads are capped at 15 seconds and 5 MB (`MAX_AUDIO_BYTES`). Text claims are capped at 1,000 characters (`MAX_CLAIM_CHARS`).
+- The browser stops recording at 15 seconds. The server limits uploads to 5 MB (`MAX_AUDIO_BYTES`) but does not check their length, and uses the first 1,000 characters of a transcript as the claim. Text claims are capped at 1,000 characters (`MAX_CLAIM_CHARS`).
 - Spoken audio depends on Deepgram connector availability. If synthesis fails, the browser falls back to built-in speech synthesis.
-- If Box does not respond within the 90-second upload window, the case stays queued in SQLite (`PENDING_BOX_COMMIT`) for background retry.
+- If Box does not accept a live filing within about 15 seconds, the case is queued in SQLite (`PENDING_BOX_COMMIT`) and retried in the background up to 10 times. After that it is marked `FAILED` and stays only in SQLite.
+- If a checkpoint reset fails, the page shows it, but the court still hears the next case.
 - Step 6 of `scripts/deploy_sprites.sh` checks the hardcoded URL `https://petty-court-b6wzq.sprites.app/api/health`. Update that line when deploying to a different hostname.
 
 ## Sponsors and credits

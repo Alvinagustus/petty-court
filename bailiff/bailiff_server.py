@@ -178,7 +178,12 @@ class AppealRequest(BaseModel):
     appeal_number: int = Field(ge=2, le=50)
     box_folder_id: str | None = None
     original_title: str = Field(min_length=1, max_length=140)
-    original_summary: str = Field(min_length=1, max_length=1000)
+    plaintiff_claim: str = Field(min_length=1, max_length=1000)
+    defendant_rebuttal: str = Field(default="", max_length=1000)
+    voice_transcript: str = Field(default="", max_length=5000)
+    prior_verdict: str = Field(max_length=40)
+    prior_penalty: str = Field(default="", max_length=400)
+    prior_ruling_summary: str = Field(default="", max_length=1000)
     rebuttal_text: str = Field(min_length=1, max_length=1000)
 
     @field_validator("box_folder_id")
@@ -525,8 +530,15 @@ async def _appeal_events(case_id: str, body: AppealRequest) -> AsyncIterator[byt
         try:
             ruling, gate_result, llm_timings = await nebius_judge.adjudicate(
                 title=f"APPEAL #{body.appeal_number}: {body.original_title}",
-                plaintiff_claim=body.original_summary,
-                defendant_rebuttal=body.rebuttal_text,
+                plaintiff_claim=body.plaintiff_claim,
+                defendant_rebuttal=body.defendant_rebuttal,
+                voice_transcript=body.voice_transcript,
+                appeal_text=body.rebuttal_text,
+                prior_ruling={
+                    "verdict": body.prior_verdict,
+                    "penalty": body.prior_penalty,
+                    "ruling_summary": body.prior_ruling_summary,
+                },
             )
         except Exception as exc:
             logger.warning("Adjudication failed for %s: %s", case_id, exc)

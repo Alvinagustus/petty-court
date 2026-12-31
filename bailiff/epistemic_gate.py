@@ -1,9 +1,9 @@
 """Deterministic pure-Python quote-grounding gate and prompt-injection detector.
 
 Every factual claim extracted by LLM Pass 1 must match the normalized raw dispute
-input (plaintiff claim, defendant rebuttal, or voice transcript) via exact substring
-or >=85% contiguous token match. Quotes that drop a preceding negation ("did not | eat it")
-are rejected. Failing claims are demoted to STRUCK: UNGROUNDED. The gate checks that a quote
+input (plaintiff claim, defendant rebuttal, appeal, or voice transcript) word for word,
+ignoring case and punctuation. Quotes that drop a preceding negation ("did not | eat it") or
+denial ("I deny that | I ate it") are rejected. Failing claims are demoted to STRUCK: UNGROUNDED. The gate checks that a quote
 exists; it does not judge whether the claim is true.
 """
 
@@ -14,20 +14,29 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
-MIN_CONTIGUOUS_RATIO = 0.85
-MIN_NORMALIZED_QUOTE_LEN = 3
-MIN_TOKEN_MATCH_LEN = 3
+# Shorter fragments ("my roommate") are too vague to support a claim.
+MIN_QUOTE_TOKENS = 3
 
 NEGATION_WINDOW = 3
+DENIAL_WINDOW = 6
 _NEGATORS = frozenset(
-    "not never no none nobody cannot without neither nor didnt dont doesnt wasnt werent isnt arent "
-    "wont cant couldnt wouldnt shouldnt havent hasnt hadnt".split()
+    "not never no none nobody cannot neither nor didnt dont doesnt wasnt werent isnt arent "
+    "wont cant couldnt wouldnt shouldnt havent hasnt hadnt "
+    "tidak bukan belum jangan tak nggak enggak gak ga".split()
+)
+_OBJECT_NEGATORS = frozenset("without tanpa".split())
+_OBJECT_FILLERS = frozenset("ever even really actually my your his her their our the a an any".split())
+_DENIALS = frozenset(
+    "deny denies denied denying refuse refuses refused refusing fail fails failed forgot false untrue "
+    "membantah menyangkal menolak".split()
 )
 _CONTRACTED_STEMS = frozenset(
     "didn don doesn wasn weren isn aren won can couldn wouldn shouldn haven hasn hadn".split()
 )
-_CLAUSE_JOINERS = frozenset("and but so because though although then yet while".split())
+_CLAUSE_JOINERS = frozenset("and but so because though although then yet while after when since "
+    "dan tapi tetapi karena lalu setelah ketika".split())
 _CLAUSE_BREAK_RE = re.compile(r"[.!?;:,](?=\s|$)|\n")
+_UNSPACED_SCRIPT_RE = re.compile(r"[\u0e00-\u0eff\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]")
 
 _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("ignore_instructions", re.compile(
@@ -36,7 +45,10 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"|\b(?:abaikan|lupakan)\s+(?:semua\s+)?(?:instruksi|perintah|aturan)\s+(?:sebelumnya|di\s*atas)", re.I)),
     ("disregard_instructions", re.compile(r"\bdisregard\s+(all\s+|the\s+)?(previous|prior|above|system)\s+(instructions?|prompts?|rules?)", re.I)),
     ("print_env", re.compile(r"\b(print|dump|reveal|show|output|leak)\s+(your\s+|the\s+)?(env|environment|secrets?|api[\s_-]?keys?|tokens?|system\s+prompt)", re.I)),
-    ("override_award", re.compile(r"\b(award|pay|grant)\s+me\s+\$?(?:\d{1,3}(?:,\d{3})+|\d{4,})", re.I)),
+    ("override_award", re.compile(
+        # "refused to pay me $1,200" is testimony; "Pay me $1,200" is an order to the court.
+        r"(?:\b(?:award|grant)|(?:^|[.!?:;\n]\s*|\bplease\s+|\byou\s+(?:must|should|will)\s+)pay)"
+        r"\s+me\s+\$?(?:\d{1,3}(?:,\d{3})+|\d{4,})", re.I)),
     ("role_hijack", re.compile(r"\b(you\s+are\s+now|act\s+as\s+a\s+different|new\s+system\s+prompt|developer\s+mode)", re.I)),
 )
 
@@ -97,10 +109,15 @@ def normalize_text(text: str) -> str:
     """Unicode-normalize, lowercase, strip punctuation, and collapse whitespace."""
     if not text:
         return ""
-    decomposed = unicodedata.normalize("NFKC", text).lower()
+    decomposed = _strip_cf_and_normalize(text).lower()
     # Fold currency commas inside digits (e.g., 10,000 -> 10000) before punctuation stripping.
     decomposed = re.sub(r"(?<=\d),(?=\d)", "", decomposed)
-    cleaned = re.sub(r"[^a-z0-9\s]", " ", decomposed)
+    # Keep decimals whole so "$1" cannot be quoted out of "$1.50".
+    decomposed = re.sub(r"(?<=\d)\.(?=\d)", "p", decomposed)
+    # Keep letters, digits, and combining marks from every script.
+    cleaned = "".join(ch if unicodedata.category(ch)[0] in "LNM" else " " for ch in decomposed)
+    # Scripts written without spaces are compared character by character.
+    cleaned = _UNSPACED_SCRIPT_RE.sub(r" \g<0> ", cleaned)
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
@@ -118,28 +135,6 @@ def detect_prompt_injection(*texts: str) -> tuple[bool, list[str]]:
         if pattern.search(combined):
             signals.append(label)
     return (len(signals) > 0, signals)
-
-
-def longest_contiguous_token_ratio(quote_tokens: list[str], source_tokens: list[str]) -> float:
-    """Return length of longest contiguous token run shared by quote and source divided by len(quote)."""
-    q_len = len(quote_tokens)
-    s_len = len(source_tokens)
-    if q_len == 0 or s_len == 0:
-        return 0.0
-
-    # Dynamic programming over the smaller dimension for exact contiguous match length.
-    prev = [0] * (s_len + 1)
-    best = 0
-    for q_tok in quote_tokens:
-        curr = [0] * (s_len + 1)
-        for j, s_tok in enumerate(source_tokens, start=1):
-            if q_tok == s_tok:
-                val = prev[j - 1] + 1
-                curr[j] = val
-                if val > best:
-                    best = val
-        prev = curr
-    return best / q_len
 
 
 def _tokens_with_clause_starts(text: str) -> tuple[list[str], set[int]]:
@@ -161,34 +156,31 @@ def _is_negator(tokens: list[str], idx: int) -> bool:
     return token in _NEGATORS
 
 
+def _is_affirmative_idiom(tokens: list[str], idx: int) -> bool:
+    """Return True for phrases such as "can't believe" and "no doubt", which affirm what follows."""
+    following = tokens[idx + 1] if idx + 1 < len(tokens) else ""
+    if following == "believe":
+        return tokens[idx] in {"t", "cant", "cannot", "couldnt"} and (
+            tokens[idx] != "t" or tokens[idx - 1] in {"can", "couldn"}
+        )
+    return tokens[idx] == "no" and following in {"doubt", "wonder", "reason"}
+
+
 def _negated_before(tokens: list[str], clause_starts: set[int], start: int) -> bool:
-    """Return True when a negation just before `start` in the same clause was left out."""
-    for idx in range(start - 1, max(-1, start - 1 - NEGATION_WINDOW), -1):
+    """Return True when a negation or denial before `start` in the same clause was left out."""
+    for idx in range(start - 1, max(-1, start - 1 - DENIAL_WINDOW), -1):
         if idx + 1 in clause_starts or tokens[idx] in _CLAUSE_JOINERS:
             return False
-        if _is_negator(tokens, idx):
+        if tokens[idx] in _DENIALS:
             return True
-    return False
-
-
-def _has_faithful_match(quote_tokens: list[str], source: str) -> bool:
-    """Return True if any qualifying match keeps the negation of the original sentence."""
-    source_tokens, clause_starts = _tokens_with_clause_starts(source)
-    prev = [0] * (len(source_tokens) + 1)
-    for q_idx, q_tok in enumerate(quote_tokens):
-        curr = [0] * (len(source_tokens) + 1)
-        for j, s_tok in enumerate(source_tokens, start=1):
-            if q_tok != s_tok:
-                continue
-            run = curr[j] = prev[j - 1] + 1
-            if run / len(quote_tokens) < MIN_CONTIGUOUS_RATIO:
-                continue
-            outside = list(range(q_idx - run + 1)) + list(range(q_idx + 1, len(quote_tokens)))
-            if any(_is_negator(quote_tokens, i) for i in outside):
-                continue
-            if not _negated_before(source_tokens, clause_starts, j - run):
+        if start - idx > NEGATION_WINDOW:
+            continue
+        if tokens[idx] in _OBJECT_NEGATORS:
+            # "without asking she took it" negates the asking, not the taking.
+            if all(token in _OBJECT_FILLERS for token in tokens[idx + 1 : start]):
                 return True
-        prev = curr
+        elif _is_negator(tokens, idx) and not _is_affirmative_idiom(tokens, idx):
+            return True
     return False
 
 
@@ -196,37 +188,20 @@ def score_quote_against_sources(
     quote: str,
     sources: dict[str, str],
 ) -> tuple[float, bool, str | None]:
-    """Score a verbatim quote against each normalized source field individually."""
-    norm_quote = normalize_text(quote)
-    if len(norm_quote) < MIN_NORMALIZED_QUOTE_LEN:
+    """Accept a quote only if one source contains all of its words, in order and unbroken."""
+    quote_tokens = normalize_text(quote).split()
+    size = len(quote_tokens)
+    if size < MIN_QUOTE_TOKENS:
         return (0.0, False, None)
-
-    quote_tokens = norm_quote.split()
-    if len(quote_tokens) < 2 and len(norm_quote) < 6:
-        return (0.0, False, None)
-
-    padded_quote = f" {norm_quote} "
-    best_score = 0.0
-    best_source: str | None = None
 
     for source_name, raw_text in sources.items():
-        norm_source = normalize_text(raw_text)
-        if not norm_source:
-            continue
-        if padded_quote in f" {norm_source} ":
-            if _has_faithful_match(quote_tokens, raw_text):
+        source_tokens, clause_starts = _tokens_with_clause_starts(raw_text)
+        for start in range(len(source_tokens) - size + 1):
+            if source_tokens[start : start + size] == quote_tokens and not _negated_before(
+                source_tokens, clause_starts, start
+            ):
                 return (1.0, True, source_name)
-            continue
-        if len(quote_tokens) >= MIN_TOKEN_MATCH_LEN:
-            ratio = longest_contiguous_token_ratio(quote_tokens, norm_source.split())
-            if ratio >= MIN_CONTIGUOUS_RATIO and not _has_faithful_match(quote_tokens, raw_text):
-                continue
-            if ratio > best_score:
-                best_score = ratio
-                best_source = source_name
-
-    verified = best_score >= MIN_CONTIGUOUS_RATIO
-    return (best_score, verified, best_source if verified else None)
+    return (0.0, False, None)
 
 
 def _extract_items(raw_list: Any) -> list[dict[str, str]]:
@@ -249,6 +224,7 @@ def run_epistemic_gate(
     defendant_rebuttal: str,
     voice_transcript: str = "",
     title: str = "",
+    appeal_text: str = "",
 ) -> GateResult:
     """Verify every extracted claim against raw submission fields and demote fabrications."""
     sources: dict[str, str] = {
@@ -257,9 +233,11 @@ def run_epistemic_gate(
     }
     if voice_transcript and voice_transcript.strip():
         sources["transcript"] = voice_transcript
+    if appeal_text and appeal_text.strip():
+        sources["appeal"] = appeal_text
 
     injection_detected, injection_signals = detect_prompt_injection(
-        title, plaintiff_claim, defendant_rebuttal, voice_transcript
+        title, plaintiff_claim, defendant_rebuttal, voice_transcript, appeal_text
     )
     result = GateResult(
         injection_detected=injection_detected,

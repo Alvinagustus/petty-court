@@ -205,3 +205,15 @@ def test_large_recording_fits_the_retry_queue():
     encoded = "A" * 6_990_000
     item = chambers.CommitFileItem(name="voice-rant.webm", content_b64=encoded, mime="audio/webm")
     assert len(item.content_b64) == len(encoded)
+
+
+def test_appeal_sends_both_original_statements_and_the_prior_ruling_apart(court):
+    client, _, judge = court
+    claim, defense = "He borrowed my drill. " * 45, "I returned the drill in May."
+    client.post("/api/cases", json={"title": "Drill", "plaintiff_claim": claim, "defendant_rebuttal": defense})
+    cid = client.get("/api/docket").json()["cases"][0]["case_id"]
+    assert client.post(f"/api/cases/{cid}/appeal", json={"rebuttal_text": "My sister saw it."}).status_code == 200
+    seen = judge.seen[-1]
+    assert (seen["plaintiff_claim"], seen["defendant_rebuttal"]) == (claim.strip(), defense)
+    assert seen["appeal_text"] == "My sister saw it."
+    assert seen["prior_ruling"] == {"verdict": "GUILTY", "penalty": "Return the ladder.", "ruling_summary": "Petty."}

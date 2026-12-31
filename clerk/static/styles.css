@@ -1692,6 +1692,11 @@ textarea:focus {
     grid-column: span 1;
   }
 
+  /* Case ID, Box file, and SHA-256 are shown once a case is open. */
+  .docket-table :is(th, td):is(:nth-child(1), :nth-child(4), :nth-child(5), :nth-child(6)):not(.docket-empty-cell) {
+    display: none;
+  }
+
   .verdict-header {
     flex-direction: column;
     gap: 10px;
