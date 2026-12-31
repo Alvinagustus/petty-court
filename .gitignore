@@ -1,0 +1,26 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Runtime data & secrets (never commit)
+.env
+.env.*
+.court_seal
+*.db
+*.db-wal
+*.db-shm
+data/
+scratch/
+
+# Internal planning, drafts, and local submission notes
+specs/
+ui-shell/
+stitch-reference/
+SUBMISSION.md
+
+# OS / Editor
+.DS_Store
+Thumbs.db
